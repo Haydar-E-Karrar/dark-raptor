@@ -45,6 +45,10 @@ async function domainIntel(d,onStep){
   else if(out.dmarcPolicy==='reject'){good.push('DMARC reject (strong)')}
   if(!out.dkim.length)why.push('No DKIM on common selectors (may use a custom one)');else good.push('DKIM selector(s): '+out.dkim.join(', '));
   if(!out.caa.length)why.push('No CAA — any CA may issue certificates');else good.push('CAA set');
+  try{const ex=await mailSecExtra(d);out.mtasts=!!ex.mtasts;out.tlsrpt=!!ex.tlsrpt;out.bimi=!!ex.bimi;
+    if(ex.mtasts)good.push('MTA-STS present');else why.push('No MTA-STS — SMTP can be downgraded to cleartext');
+    if(ex.bimi)good.push('BIMI present');}catch(e){}
+  onStep&&onStep('mailsec');
   out.postureScore=clamp(risk,0,5);out.postureLabel=['HARDENED','GOOD','FAIR','WEAK','WEAK','EXPOSED'][out.postureScore];out.postureWhy=why;out.postureGood=good;
   /* RDAP */
   try{const r=await fetchX(`https://rdap.org/domain/${E(d)}`,{},13000);if(r.ok){const j=await r.json();const ev={};(j.events||[]).forEach(e=>ev[e.eventAction]=e.eventDate);

@@ -137,6 +137,9 @@ async function analyzeImage(file,host,existing){const out=$('#fx-out',host);out.
   try{const buf=await file.arrayBuffer();const meta=parseImageMeta(buf);const url=URL.createObjectURL(new Blob([buf],{type:file.type||'image/jpeg'}));
     let img,dims=null;try{img=await loadImg(url);dims={w:img.naturalWidth,h:img.naturalHeight}}catch(e){out.innerHTML=`<div class="card err">${esc(e.message)}</div>`;return}
     const fn=filenameIntel(file.name),xf=xmpFacts(meta.xmp),man=manipulationSignals(meta,file,dims);
+    const app=scanAppended(buf);if(app.trailing>24){man.signals.unshift(['r',`${app.trailing.toLocaleString()} bytes hidden AFTER the image ends — possible concealed data`]);man.score+=3}
+    app.embeds.forEach(em=>{man.signals.unshift(['r',`Embedded ${em.name} signature at offset ${em.offset} — polyglot / hidden archive`]);man.score+=2});
+    let embThumb=null;if(meta._thumb){try{embThumb=URL.createObjectURL(new Blob([new Uint8Array(buf,meta._thumb.pos,meta._thumb.len)],{type:'image/jpeg'}))}catch(e){}}
     const t=meta.tags;const gps=meta.gps;const thumb=await thumbData(img);const dh=dHash(img),ah=aHash(img);
     const kv=[];const push=(k,v)=>{if(v!=null&&v!=='')kv.push([k,v])};
     push('File',file.name);push('Format',meta.format);push('Size',dims?dims.w+' × '+dims.h:'');push('Bytes',file.size.toLocaleString());
@@ -152,6 +155,7 @@ async function analyzeImage(file,host,existing){const out=$('#fx-out',host);out.
       <div class="h2">Manipulation signals (score ${man.score})</div>${man.signals.map(([k,s])=>`<div class="mit"><b class="${k==='r'?'red':k==='a'?'amb':'muted'}">${k==='r'?'●':k==='a'?'▲':'○'}</b><span>${esc(s)}</span></div>`).join('')}
       <div class="row mt"><button class="btn sm" id="fx-ela">Run ELA</button><button class="btn sm" id="fx-save">${existing?'Re-saved':'+ Save to case'}</button></div>
       <div id="fx-ela-out"></div>
+      ${embThumb?`<div class="h2">Embedded camera thumbnail</div><div class="imgbox" style="max-width:220px"><img src="${embThumb}"></div><p class="tiny muted mt">The camera's own preview, stored in EXIF. If it shows more than the main image, the photo was cropped after capture.</p>`:''}
       <div class="h2">Perceptual hash</div><p class="mono tiny mono-break">dHash ${dh}<br>aHash ${ah}</p>
       ${existing?matchList(existing,dh):dupNote(dh)}
       <details class="mt"><summary>All metadata (${kv.length})</summary><dl class="kv mt">${kv.map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(String(v).slice(0,160))}</dd>`).join('')}</dl>${meta.segments?`<p class="tiny muted mt">JPEG segments: ${meta.segments.join(' ')}</p>`:''}</details></div>`;
@@ -179,8 +183,9 @@ async function analyzeDoc(file,host,kind){const out=$('#fx-out',host);out.innerH
       if(m.lastModifiedBy&&m.lastModifiedBy!==m.creator)findings.push(['a',`Last edited by a different person: ${m.lastModifiedBy}`]);
       if(m.company)findings.push(['w','Company metadata: '+m.company]);}
     else{title='Raw file';}
-    const strs=extractStrings(buf,6,120);
+    const strs=extractStrings(buf,6,400);const secrets=scanSecrets(strs.join('\n'));
     out.innerHTML=`<div class="card hot"><div class="h2" style="margin-top:0">${esc(title)} · ${esc(file.name)}</div>
+      ${secrets.length?`<div class="card" style="background:#1a0306;border-color:#ff2233"><b class="red">⚠ ${secrets.length} possible secret(s)</b>${secrets.map(s=>`<div class="tiny mt"><span class="tag r">${esc(s.name)}</span> <span class="mono mono-break">${esc(s.value)}</span></div>`).join('')}</div>`:''}
       ${findings.length?findings.map(([k,s])=>`<div class="mit"><b class="${k==='r'?'red':k==='a'?'amb':'muted'}">${k==='r'?'●':k==='a'?'▲':'○'}</b><span>${esc(s)}</span></div>`).join(''):''}
       <dl class="kv mt">${kv.filter(x=>x[1]!=null&&x[1]!=='').map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(String(v).slice(0,200))}</dd>`).join('')}</dl>
       <div class="h2">Hashes</div><p class="mono tiny mono-break">MD5 ${h.md5}<br>SHA1 ${h.sha1}<br>SHA256 ${h.sha256}</p>
@@ -219,6 +224,8 @@ function vTimeline(host){const c=cur();const ev=[...c.events].sort((a,b)=>String
 function vMore(host){const c=cur();host.innerHTML=`<div class="h1">Case & Tools</div>
   <div class="card"><div class="row between"><div><b class="wht">${esc(c.name)}</b><div class="tiny muted">created ${esc(fmtD(c.created))}</div></div><button class="btn xs" id="m-rename">RENAME</button></div></div>
   <div class="tools">
+    <div class="tool" id="m-threat"><i>◎</i><b>Threat Map</b><span>Exposure & posture + fixes</span></div>
+    <div class="tool" id="m-pattern"><i>⊞</i><b>Pattern Map</b><span>Shared infra · clusters</span></div>
     <div class="tool" id="m-report"><i>▦</i><b>Report (PDF)</b><span>Full dossier → print to PDF</span></div>
     <div class="tool" id="m-email"><i>✉</i><b>Email Headers</b><span>Hops · origin IP · spoof flags</span></div>
     <div class="tool" id="m-extract"><i>⛃</i><b>IOC Extractor</b><span>Pull indicators from text</span></div>
@@ -250,19 +257,29 @@ function vMore(host){const c=cur();host.innerHTML=`<div class="h1">Case & Tools<
   $('#m-pass',host).onclick=()=>passPanel(P);
   $('#m-search',host).onclick=()=>searchPanel(P);
   $('#m-iocexp',host).onclick=()=>iocExportPanel(P);
+  $('#m-threat',host).onclick=()=>vThreatMap(P);
+  $('#m-pattern',host).onclick=()=>vPatternMap(P);
   P.scrollIntoView&&setTimeout(()=>{},0);}
 function scrollP(P){setTimeout(()=>{P.scrollIntoView({behavior:'smooth',block:'start'})},60)}
 function emailPanel(P){P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">Email Header Analyzer</div><textarea class="in" id="em-in" placeholder="Paste the full raw email headers (or the whole .eml). In most apps: Show original / View source."></textarea><div class="row mt"><button class="btn pri" id="em-go">ANALYZE</button></div><div id="em-out" class="mt"></div></div>`;scrollP(P);
-  $('#em-go',P).onclick=()=>{const r=analyzeEmailHeaders($('#em-in',P).value);const o=$('#em-out',P);
+  $('#em-go',P).onclick=()=>{const r=enrichEmail($('#em-in',P).value);const o=$('#em-out',P);
+    if(r.urlMismatch)r.flags.unshift(['r','Links point to a domain different from the sender']);
+    if(r.riskyAttach.length)r.flags.unshift(['r','Risky attachment type: '+r.riskyAttach.join(', ')]);
+    if(r.slowHops.length)r.flags.push(['a',r.slowHops.length+' slow relay hop(s) (>60s) — possible staging']);
     o.innerHTML=`${r.flags.map(([k,s])=>`<div class="mit"><b class="${k==='r'?'red':k==='a'?'amb':'muted'}">${k==='r'?'●':k==='a'?'▲':'○'}</b><span>${esc(s)}</span></div>`).join('')}
     <dl class="kv mt"><dt>From</dt><dd>${esc(r.from)}</dd>${r.returnPath?`<dt>Return-Path</dt><dd>${esc(r.returnPath)}</dd>`:''}${r.replyTo?`<dt>Reply-To</dt><dd>${esc(r.replyTo)}</dd>`:''}<dt>Subject</dt><dd>${esc(r.subject)}</dd><dt>Date</dt><dd>${esc(r.date)}</dd>${r.originIP?`<dt>Origin IP</dt><dd>${esc(r.originIP)}</dd>`:''}${r.mailer?`<dt>Mailer</dt><dd>${esc(r.mailer)}</dd>`:''}<dt>Auth</dt><dd>SPF ${esc(r.spf||'—')} · DKIM ${esc(r.dkim||'—')} · DMARC ${esc(r.dmarc||'—')}</dd></dl>
-    ${r.hops.length?`<details class="mt"><summary>Relay chain (${r.hopCount} hops)</summary>${r.hops.map((h,i)=>`<div class="tiny mt">${i+1}. ${esc(h.from||'?')} → ${esc(h.by||'?')} ${h.ip?'<span class="red">['+esc(h.ip)+']</span>':''}<br><span class="muted">${esc(h.date)}</span></div>`).join('')}</details>`:''}
-    ${r.originIP?`<button class="btn sm mt" id="em-ip">+ Add origin IP to case</button>`:''}`;
-    $('#em-ip',o)&&($('#em-ip',o).onclick=()=>{addEntity('host',r.originIP,{source:'email header'});if(r.fromDom)addEntity('domain',r.fromDom,{source:'email'});const c=cur();delete c.view._laid;toast('Added')})}}
-function hashPanel(P){P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">Hash Toolkit</div><label class="lb">Hash a file</label><input type="file" id="hs-f" class="in"><label class="lb">or hash text</label><input class="in" id="hs-t" placeholder="type or paste text"><div class="row mt"><button class="btn" id="hs-tg">HASH TEXT</button></div><div id="hs-out" class="mt tiny muted">MD5, SHA-1, SHA-256 computed on-device.</div></div>`;scrollP(P);
+    ${r.hops.length?`<details class="mt"><summary>Relay chain (${r.hopCount} hops)</summary>${r.hops.map((h,i)=>`<div class="tiny mt">${i+1}. ${esc(h.from||'?')} → ${esc(h.by||'?')} ${h.ip?'<span class="red">['+esc(h.ip)+']</span>':''}${r.delays[i-1]?' <span class="muted">+'+r.delays[i-1].sec+'s</span>':''}<br><span class="muted">${esc(h.date)}</span></div>`).join('')}</details>`:''}
+    ${r.urlHosts.length?`<details class="mt"><summary>Links in body (${r.urls.length})</summary><div class="tiny mt">Hosts: ${r.urlHosts.map(esc).join(', ')}</div><div class="mono tiny mono-break mt">${r.urls.map(esc).join('<br>')}</div></details>`:''}
+    ${r.attachments.length?`<details class="mt"><summary>Attachments (${r.attachments.length})</summary><div class="tiny mt">${r.attachments.map(a=>r.riskyAttach.includes(a)?'<span class="red">'+esc(a)+'</span>':esc(a)).join('<br>')}</div></details>`:''}
+    <div class="row wrap mt">${r.originIP?`<button class="btn sm" id="em-ip">+ Origin IP</button>`:''}${r.urlHosts.length?`<button class="btn sm" id="em-urls">+ Link hosts</button>`:''}</div>`;
+    $('#em-ip',o)&&($('#em-ip',o).onclick=()=>{addEntity('host',r.originIP,{source:'email header'});if(r.fromDom)addEntity('domain',r.fromDom,{source:'email'});const c=cur();delete c.view._laid;toast('Added')});
+    $('#em-urls',o)&&($('#em-urls',o).onclick=()=>{r.urlHosts.forEach(h=>addEntity('domain',h,{source:'email body'}));const c=cur();delete c.view._laid;toast(r.urlHosts.length+' host(s) added')})}}
+function hashPanel(P){P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">Hash Toolkit</div><label class="lb">Hash a file</label><input type="file" id="hs-f" class="in"><label class="lb">or hash text</label><input class="in" id="hs-t" placeholder="type or paste text"><div class="row mt"><button class="btn" id="hs-tg">HASH TEXT</button></div><div id="hs-out" class="mt tiny muted">MD5, SHA-1, SHA-256 computed on-device.</div>
+  <div class="h2">Identify a hash</div><input class="in" id="hs-id" placeholder="paste an unknown hash"><div id="hs-idout" class="mt tiny muted">Guesses the algorithm from length and format.</div></div>`;scrollP(P);
   const show=h=>{$('#hs-out',P).innerHTML=`<p class="mono tiny mono-break">MD5&nbsp;&nbsp;&nbsp;&nbsp;${h.md5}<br>SHA1&nbsp;&nbsp;&nbsp;${h.sha1}<br>SHA256&nbsp;${h.sha256}${h.size!=null?'<br><span class="muted">'+h.size.toLocaleString()+' bytes</span>':''}</p>`};
   $('#hs-f',P).onchange=async e=>{const f=e.target.files[0];if(!f)return;$('#hs-out',P).innerHTML='<span class="spin"></span>';show(await hashFile(await f.arrayBuffer()))};
-  $('#hs-tg',P).onclick=async()=>{const t=$('#hs-t',P).value;if(!t)return;show(await hashFile(enc.encode(t)))}}
+  $('#hs-tg',P).onclick=async()=>{const t=$('#hs-t',P).value;if(!t)return;show(await hashFile(enc.encode(t)))};
+  $('#hs-id',P).oninput=e=>{const v=e.target.value.trim();$('#hs-idout',P).innerHTML=v?('Likely: <span class="red">'+esc(hashIdentify(v).join(', '))+'</span>'):'Guesses the algorithm from length and format.'}}
 function decodePanel(P){const ops=[['b64d','Base64 decode'],['b64e','Base64 encode'],['urld','URL decode'],['urle','URL encode'],['hexd','Hex → text'],['hexe','Text → hex'],['rot13','ROT13'],['jwt','JWT decode'],['ts','Unix time → date']];
   P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">Decoder Bench</div><textarea class="in" id="dc-in" placeholder="paste input"></textarea><label class="lb">Operation</label><select class="in" id="dc-op">${ops.map(o=>`<option value="${o[0]}">${o[1]}</option>`).join('')}</select><div class="row mt"><button class="btn pri" id="dc-go">RUN</button><button class="btn" id="dc-cp">COPY OUT</button></div><pre class="mono tiny mono-break mt" id="dc-out" style="white-space:pre-wrap;background:#000;border:1px solid var(--line2);border-radius:3px;padding:8px;min-height:40px"></pre></div>`;scrollP(P);
   const run=()=>{$('#dc-out',P).textContent=tryDecode($('#dc-op',P).value,$('#dc-in',P).value)};

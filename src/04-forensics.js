@@ -17,6 +17,10 @@ function readTiff(dv,start,out){if(start+8>dv.byteLength)return;const bo=dv.getU
       if(map===EXT&&tag===0x8825){out.gpsRaw=out.gpsRaw||{};walk(g32(e+8),GPT,out.gpsRaw,depth+1);continue}
       const nm=map[tag];if(!nm)continue;try{const v=val(type,count,e+8);if(v!==null&&v!==''&&!(nm in dst))dst[nm]=v}catch(_){}}};
   walk(g32(4),EXT,out.tags,0);
+  try{const ifd0=g32(4),n0=g16(ifd0),nextOff=g32(ifd0+2+n0*12);
+    if(nextOff&&start+nextOff+2<=dv.byteLength){const n1=g16(nextOff);let tOff=0,tLen=0;
+      for(let i=0;i<n1&&i<400;i++){const e=nextOff+2+i*12;if(start+e+12>dv.byteLength)break;const tag=g16(e);if(tag===0x0201)tOff=g32(e+8);else if(tag===0x0202)tLen=g32(e+8)}
+      if(tOff&&tLen&&tLen<2000000&&start+tOff+tLen<=dv.byteLength)out._thumb={pos:start+tOff,len:tLen}}}catch(_){}
   const gr=out.gpsRaw;if(gr&&gr.GPSLatitude!=null&&gr.GPSLongitude!=null){const dms=a=>Array.isArray(a)?(a[0]||0)+(a[1]||0)/60+(a[2]||0)/3600:+a;let lat=dms(gr.GPSLatitude),lon=dms(gr.GPSLongitude);
     if(/S/i.test(gr.GPSLatitudeRef))lat=-lat;if(/W/i.test(gr.GPSLongitudeRef))lon=-lon;
     if(isFinite(lat)&&isFinite(lon)&&Math.abs(lat)<=90&&Math.abs(lon)<=180&&!(lat===0&&lon===0))out.gps={lat:+lat.toFixed(6),lon:+lon.toFixed(6),alt:typeof gr.GPSAltitude==='number'?Math.round(gr.GPSAltitude*(gr.GPSAltitudeRef===1?-1:1)):null,dir:typeof gr.GPSImgDirection==='number'?Math.round(gr.GPSImgDirection):null,date:gr.GPSDateStamp||'',time:Array.isArray(gr.GPSTimeStamp)?gr.GPSTimeStamp.map(x=>String(Math.floor(x)).padStart(2,'0')).join(':'):''}}}

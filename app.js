@@ -125,6 +125,10 @@ async function domainIntel(d,onStep){
   else if(out.dmarcPolicy==='reject'){good.push('DMARC reject (strong)')}
   if(!out.dkim.length)why.push('No DKIM on common selectors (may use a custom one)');else good.push('DKIM selector(s): '+out.dkim.join(', '));
   if(!out.caa.length)why.push('No CAA — any CA may issue certificates');else good.push('CAA set');
+  try{const ex=await mailSecExtra(d);out.mtasts=!!ex.mtasts;out.tlsrpt=!!ex.tlsrpt;out.bimi=!!ex.bimi;
+    if(ex.mtasts)good.push('MTA-STS present');else why.push('No MTA-STS — SMTP can be downgraded to cleartext');
+    if(ex.bimi)good.push('BIMI present');}catch(e){}
+  onStep&&onStep('mailsec');
   out.postureScore=clamp(risk,0,5);out.postureLabel=['HARDENED','GOOD','FAIR','WEAK','WEAK','EXPOSED'][out.postureScore];out.postureWhy=why;out.postureGood=good;
   /* RDAP */
   try{const r=await fetchX(`https://rdap.org/domain/${E(d)}`,{},13000);if(r.ok){const j=await r.json();const ev={};(j.events||[]).forEach(e=>ev[e.eventAction]=e.eventDate);
@@ -239,6 +243,10 @@ function readTiff(dv,start,out){if(start+8>dv.byteLength)return;const bo=dv.getU
       if(map===EXT&&tag===0x8825){out.gpsRaw=out.gpsRaw||{};walk(g32(e+8),GPT,out.gpsRaw,depth+1);continue}
       const nm=map[tag];if(!nm)continue;try{const v=val(type,count,e+8);if(v!==null&&v!==''&&!(nm in dst))dst[nm]=v}catch(_){}}};
   walk(g32(4),EXT,out.tags,0);
+  try{const ifd0=g32(4),n0=g16(ifd0),nextOff=g32(ifd0+2+n0*12);
+    if(nextOff&&start+nextOff+2<=dv.byteLength){const n1=g16(nextOff);let tOff=0,tLen=0;
+      for(let i=0;i<n1&&i<400;i++){const e=nextOff+2+i*12;if(start+e+12>dv.byteLength)break;const tag=g16(e);if(tag===0x0201)tOff=g32(e+8);else if(tag===0x0202)tLen=g32(e+8)}
+      if(tOff&&tLen&&tLen<2000000&&start+tOff+tLen<=dv.byteLength)out._thumb={pos:start+tOff,len:tLen}}}catch(_){}
   const gr=out.gpsRaw;if(gr&&gr.GPSLatitude!=null&&gr.GPSLongitude!=null){const dms=a=>Array.isArray(a)?(a[0]||0)+(a[1]||0)/60+(a[2]||0)/3600:+a;let lat=dms(gr.GPSLatitude),lon=dms(gr.GPSLongitude);
     if(/S/i.test(gr.GPSLatitudeRef))lat=-lat;if(/W/i.test(gr.GPSLongitudeRef))lon=-lon;
     if(isFinite(lat)&&isFinite(lon)&&Math.abs(lat)<=90&&Math.abs(lon)<=180&&!(lat===0&&lon===0))out.gps={lat:+lat.toFixed(6),lon:+lon.toFixed(6),alt:typeof gr.GPSAltitude==='number'?Math.round(gr.GPSAltitude*(gr.GPSAltitudeRef===1?-1:1)):null,dir:typeof gr.GPSImgDirection==='number'?Math.round(gr.GPSImgDirection):null,date:gr.GPSDateStamp||'',time:Array.isArray(gr.GPSTimeStamp)?gr.GPSTimeStamp.map(x=>String(Math.floor(x)).padStart(2,'0')).join(':'):''}}}
@@ -467,6 +475,151 @@ function exportIOCs(fmt){const c=cur();const map={email:'email-addr',domain:'dom
   if(fmt==='misp'){const attrs=items.map(i=>({type:({email:'email-src',domain:'domain',subdomain:'domain',host:'ip-dst',url:'url',phone:'phone-number'})[i.type]||'text',value:i.value,category:'Network activity'}));return{data:JSON.stringify({Event:{info:c.name,date:new Date().toISOString().slice(0,10),Attribute:attrs}},null,2),name:'misp-event.json',mime:'application/json'}}
   if(fmt==='stix'){const now2=new Date().toISOString();const objs=items.map(i=>{const pat=({email:`[email-addr:value='${i.value}']`,domain:`[domain-name:value='${i.value}']`,subdomain:`[domain-name:value='${i.value}']`,host:`[ipv4-addr:value='${i.value}']`,url:`[url:value='${i.value}']`})[i.type];return pat?{type:'indicator',spec_version:'2.1',id:'indicator--'+uid()+'-'+uid(),created:now2,modified:now2,name:i.value,pattern:pat,pattern_type:'stix',valid_from:now2}:null}).filter(Boolean);
     return{data:JSON.stringify({type:'bundle',id:'bundle--'+uid(),objects:objs},null,2),name:'stix-bundle.json',mime:'application/json'}}}
+/* ================= advanced forensics + mail helpers ================= */
+
+/* ---------- appended data / polyglot detection ---------- */
+function scanAppended(buf){const u=new Uint8Array(buf);const out={trailing:0,at:0,embeds:[]};
+  const dv=new DataView(buf);let end=u.length;
+  if(u.length>3&&dv.getUint16(0)===0xFFD8){ // JPEG: find last FFD9
+    for(let i=u.length-2;i>=2;i--){if(u[i]===0xFF&&u[i+1]===0xD9){end=i+2;break}}
+  }else if(u.length>8&&dv.getUint32(0)===0x89504E47){ // PNG: IEND + 4 crc
+    for(let i=u.length-8;i>=8;i--){if(u[i]===0x49&&u[i+1]===0x45&&u[i+2]===0x4E&&u[i+3]===0x44){end=i+8;break}}
+  }else return out;
+  out.trailing=u.length-end;out.at=end;
+  // scan whole file for embedded container signatures past the header
+  const sigs=[[[0x50,0x4B,0x03,0x04],'ZIP / Office / APK'],[[0x52,0x61,0x72,0x21],'RAR'],[[0x37,0x7A,0xBC,0xAF],'7-Zip'],[[0x25,0x50,0x44,0x46],'PDF'],[[0x1F,0x8B],'GZIP'],[[0x75,0x73,0x74,0x61,0x72],'TAR']];
+  for(const[sig,name]of sigs){const from= name==='PDF'?8:4;for(let i=from;i<u.length-sig.length;i++){let ok=true;for(let k=0;k<sig.length;k++)if(u[i+k]!==sig[k]){ok=false;break}if(ok){out.embeds.push({name,offset:i});break}}}
+  return out}
+
+/* ---------- entropy + secret scanning ---------- */
+function shannon(s){if(!s)return 0;const f={};for(const c of s)f[c]=(f[c]||0)+1;let h=0;const n=s.length;for(const k in f){const p=f[k]/n;h-=p*Math.log2(p)}return h}
+const SECRET_RX=[[/AKIA[0-9A-Z]{16}/g,'AWS access key'],[/(?:ASIA)[0-9A-Z]{16}/g,'AWS temp key'],[/AIza[0-9A-Za-z_\-]{35}/g,'Google API key'],[/gh[pousr]_[0-9A-Za-z]{36}/g,'GitHub token'],[/xox[baprs]-[0-9A-Za-z-]{10,}/g,'Slack token'],[/sk-[A-Za-z0-9]{20,}/g,'OpenAI-style key'],[/eyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+/g,'JWT'],[/-----BEGIN (?:RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----/g,'Private key block'],[/(?:r|s)k_live_[0-9A-Za-z]{20,}/g,'Stripe live key'],[/SG\.[\w\-]{22}\.[\w\-]{43}/g,'SendGrid key'],[/glpat-[0-9A-Za-z_\-]{20}/g,'GitLab PAT'],[/(?:password|passwd|pwd|secret|api[_-]?key|token)\s*[=:]\s*["']?[^\s"'<>]{6,}/gi,'Hardcoded credential']];
+function scanSecrets(text){const t=String(text);const hits=[];SECRET_RX.forEach(([rx,name])=>{const m=t.match(rx);if(m)[...new Set(m)].slice(0,8).forEach(v=>hits.push({name,value:v.length>60?v.slice(0,57)+'…':v}))});
+  // high-entropy tokens not already caught
+  (t.match(/[A-Za-z0-9+/=_\-]{24,}/g)||[]).forEach(tok=>{if(shannon(tok)>4.3&&!hits.some(h=>tok.startsWith(h.value.slice(0,12))))hits.push({name:'High-entropy token',value:tok.length>60?tok.slice(0,57)+'…':tok})});
+  const seen=new Set();return hits.filter(h=>{const k=h.value;if(seen.has(k))return false;seen.add(k);return true}).slice(0,20)}
+
+/* ---------- hash identifier ---------- */
+function hashIdentify(s){s=String(s).trim();const L=s.length;const hex=/^[a-fA-F0-9]+$/.test(s);const guesses=[];
+  if(/^\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}$/.test(s))return['bcrypt'];
+  if(/^\$argon2(id|i|d)\$/.test(s))return['Argon2'];
+  if(/^\$6\$/.test(s))return['SHA-512 crypt (Linux shadow)'];if(/^\$5\$/.test(s))return['SHA-256 crypt'];if(/^\$1\$/.test(s))return['MD5 crypt'];
+  if(/^[a-fA-F0-9]{32}:[a-fA-F0-9]{32}$/.test(s))return['NTLM:LM pair'];
+  if(hex){if(L===32)guesses.push('MD5','NTLM','MD4');if(L===40)guesses.push('SHA-1');if(L===56)guesses.push('SHA-224');if(L===64)guesses.push('SHA-256');if(L===96)guesses.push('SHA-384');if(L===128)guesses.push('SHA-512');}
+  if(/^[a-fA-F0-9]{8}$/.test(s))guesses.push('CRC-32 / short');
+  if(/^[A-Za-z0-9+/]{27}=$/.test(s))guesses.push('SHA-1 (base64)');
+  return guesses.length?guesses:['Unknown format']}
+
+/* ---------- punycode / IDN homograph check ---------- */
+function idnCheck(host){const parts=String(host).toLowerCase().split('.');const flags=[];
+  parts.forEach(p=>{if(p.startsWith('xn--'))flags.push('Punycode label: '+p+' (internationalised — verify it is not a lookalike)');
+    if(/[^\x00-\x7f]/.test(p)){const hasLatin=/[a-z]/.test(p),hasCyr=/[Ѐ-ӿ]/.test(p),hasGrk=/[Ͱ-Ͽ]/.test(p);if((hasLatin&&hasCyr)||(hasLatin&&hasGrk))flags.push('Mixed scripts in "'+p+'" — classic homograph spoof')}});
+  return flags}
+
+/* ---------- richer email: hop delays + body URLs/attachments ---------- */
+function enrichEmail(raw){const base=analyzeEmailHeaders(raw);const text=String(raw).replace(/\r\n/g,'\n');
+  // hop delays
+  const times=base.hops.map(h=>{const d=new Date(h.date);return isNaN(d)?null:d.getTime()});
+  base.delays=[];for(let i=1;i<times.length;i++){if(times[i]&&times[i-1]){const sec=Math.round((times[i]-times[i-1])/1000);base.delays.push({step:i,sec})}}
+  base.slowHops=base.delays.filter(d=>d.sec>60);
+  // body: everything after first blank line
+  const body=text.split(/\n\n/).slice(1).join('\n\n');
+  base.urls=[...new Set((body.match(/https?:\/\/[^\s"'<>)\]]+/gi)||[]).map(u=>u.replace(/[.,;]+$/,'')))].slice(0,30);
+  base.urlHosts=[...new Set(base.urls.map(u=>{try{return new URL(u).hostname}catch(e){return''}}).filter(Boolean))];
+  base.attachments=[...new Set((text.match(/filename="?([^"\n;]+\.[a-z0-9]{1,8})"?/gi)||[]).map(m=>m.replace(/filename=/i,'').replace(/"/g,'').trim()))].slice(0,20);
+  base.riskyAttach=base.attachments.filter(a=>/\.(exe|scr|js|vbs|jar|bat|cmd|com|pif|hta|lnk|iso|img|docm|xlsm|pptm|zip|rar|7z|html?)$/i.test(a));
+  // url host vs from-domain mismatch
+  base.urlMismatch=base.fromDom&&base.urlHosts.some(h=>!h.endsWith(base.fromDom)&&base.fromDom&&!base.fromDom.endsWith(h.replace(/^www\./,'')));
+  return base}
+
+/* ---------- extra mail-security DNS records ---------- */
+async function mailSecExtra(d){const out={};
+  const tryTxt=async(name,key)=>{try{const r=await doh(name,'TXT');const v=r.map(x=>x.data).join(' ');if(v.trim())out[key]=v}catch(e){}};
+  await Promise.all([tryTxt('_dmarc.'+d,'dmarc'),tryTxt('default._bimi.'+d,'bimi'),tryTxt('_mta-sts.'+d,'mtasts'),tryTxt('_smtp._tls.'+d,'tlsrpt')]);
+  return out}
+/* ================= threat (exposure) map + pattern map =================
+   Infrastructure / asset posture and correlation over gathered data.
+   Mitigation-oriented. No per-person attack paths or behavioral profiling. */
+function exposureMap(c){const T=t=>c.entities.filter(e=>e.type===t);
+  const domains=T('domain'),subs=T('subdomain'),hosts=T('host'),emails=T('email'),imgs=T('image'),places=T('place'),phones=T('phone');
+  const find=tag=>c.entities.filter(e=>e.type==='finding'&&(e.tags||[]).includes(tag));
+  const dorkCat=cat=>c.entities.filter(e=>e.type==='finding'&&(e.tags||[]).includes(cat));
+  const weakMail=domains.filter(d=>d.data&&d.data.postureScore>=3);
+  const fairMail=domains.filter(d=>d.data&&d.data.postureScore===2);
+  const saas=find('saas');
+  const typos=T('domain').filter(d=>(d.tags||[]).includes('typosquat'));
+  const breaches=c.entities.filter(e=>(e.tags||[]).includes('breach'));
+  const leaks=[...dorkCat('Leaks & Pastes'),...dorkCat('Code'),...dorkCat('Config / backups'),...dorkCat('Open directories')];
+  const logins=dorkCat('Login / admin');
+  const gpsImgs=imgs.filter(i=>i.data&&i.data.gps);
+  const cats=[];
+  const sev=n=>n<=0?0:n<=1?2:n<=3?3:n<=6?4:5;
+  const L=['NONE','LOW','LOW','MEDIUM','HIGH','CRITICAL'];
+  const push=(name,score,items,fix,note)=>{if(score>0||items.length)cats.push({name,score,level:L[score],items,fix,note})};
+  push('Email spoofing',weakMail.length?sev(weakMail.length+2):fairMail.length?3:0,
+    [...weakMail.map(d=>d.value+' — '+(d.data.posture||'weak')),...fairMail.map(d=>d.value+' — DMARC monitor-only')],
+    'Set DMARC to p=reject with SPF -all and DKIM on every sending domain. Add BIMI once enforced.',
+    weakMail.length?'Mail from these domains can be forged in phishing.':'');
+  push('Sensitive data exposure',sev(leaks.length*2+breaches.length*2),
+    [...leaks.map(f=>f.value),...breaches.map(b=>'breach: '+b.value)],
+    'Rotate every exposed credential, pull leaked pastes/files offline, scrub secrets from public code and enable breach monitoring.','');
+  push('Attack surface',sev(subs.length>20?5:Math.ceil(subs.length/6)+logins.length+saas.length),
+    [subs.length+' subdomains',hosts.length+' hosts',...saas.map(s=>s.value),...logins.map(l=>l.value)],
+    'Retire unused subdomains and dangling DNS, put admin panels behind VPN/SSO, and keep an asset inventory.','');
+  push('Location & privacy leakage',sev(gpsImgs.length*2+places.length),
+    [...gpsImgs.map(i=>i.value+' (GPS)'),...places.map(p=>p.value)],
+    'Strip EXIF/GPS before sharing photos, disable camera geotagging, avoid posting locations in real time.','');
+  push('Impersonation / lookalikes',sev(typos.length*2),
+    typos.map(t=>t.value+' (resolves)'),
+    'Monitor or defensively register active lookalike domains and report phishing clones.','');
+  const total=cats.reduce((a,x)=>a+x.score,0),max=cats.length*5||1;
+  const overall=Math.round(100*total/max);const level=overall>=70?'CRITICAL':overall>=50?'HIGH':overall>=30?'ELEVATED':overall>=12?'GUARDED':'LOW';
+  cats.sort((a,b)=>b.score-a.score);
+  return{cats,overall,level,empty:!cats.length}}
+
+function patternMap(c){const groupBy=(arr,fn)=>{const m={};arr.forEach(x=>{const k=fn(x);if(!k)return;(m[k]=m[k]||[]).push(x)});return Object.entries(m).filter(([k,v])=>v.length>1)};
+  const domains=c.entities.filter(e=>e.type==='domain');const hosts=c.entities.filter(e=>e.type==='host');
+  const out={clusters:[]};
+  const mail=groupBy(domains,d=>d.data&&d.data.mail);mail.forEach(([k,v])=>out.clusters.push({kind:'Shared mail provider',key:k,members:v.map(x=>x.value)}));
+  const dns=groupBy(domains,d=>d.data&&d.data.dnsHost);dns.forEach(([k,v])=>out.clusters.push({kind:'Shared DNS host',key:k,members:v.map(x=>x.value)}));
+  const reg=groupBy(domains,d=>d.data&&d.data.full&&d.data.full.rdap&&d.data.full.rdap.registrar);reg.forEach(([k,v])=>out.clusters.push({kind:'Same registrar',key:k,members:v.map(x=>x.value)}));
+  const asn=groupBy(hosts,h=>h.data&&h.data.asn&&h.data.asn.asn&&('AS'+h.data.asn.asn+' '+(h.data.asn.name||'')));asn.forEach(([k,v])=>out.clusters.push({kind:'Same ASN',key:k,members:v.map(x=>x.value)}));
+  const subnet=groupBy(hosts,h=>h.value.split('.').slice(0,3).join('.')+'.0/24');subnet.forEach(([k,v])=>out.clusters.push({kind:'Same /24 subnet',key:k,members:v.map(x=>x.value)}));
+  const country=groupBy(hosts,h=>h.data&&h.data.geo&&h.data.geo.country);country.forEach(([k,v])=>out.clusters.push({kind:'Same country',key:k,members:v.map(x=>x.value)}));
+  /* timeline density */
+  const months={};c.events.forEach(e=>{const m=String(e.date).slice(0,7);if(/^\d{4}-\d{2}$/.test(m))months[m]=(months[m]||0)+1});
+  out.timeline=Object.entries(months).sort();
+  /* graph structure */
+  const ids=c.entities.map(e=>e.id),idset=new Set(ids),adj={};ids.forEach(i=>adj[i]=[]);
+  c.links.forEach(l=>{if(idset.has(l.a)&&idset.has(l.b)){adj[l.a].push(l.b);adj[l.b].push(l.a)}});
+  const seen={},comps=[];ids.forEach(i=>{if(seen[i])return;const st=[i],comp=[];seen[i]=1;while(st.length){const n=st.pop();comp.push(n);adj[n].forEach(m=>{if(!seen[m]){seen[m]=1;st.push(m)}})}comps.push(comp)});
+  out.components=comps.length;out.largest=Math.max(0,...comps.map(x=>x.length));
+  const deg=ids.map(i=>({id:i,d:adj[i].length})).sort((a,b)=>b.d-a.d).slice(0,5);
+  out.hubs=deg.filter(x=>x.d>1).map(x=>{const e=c.entities.find(y=>y.id===x.id);return e?{v:e.value,t:e.type,d:x.d}:null}).filter(Boolean);
+  out.empty=!out.clusters.length&&!out.timeline.length&&!out.hubs.length;
+  return out}
+
+function vThreatMap(P){const c=cur();const m=exposureMap(c);P.innerHTML='';const el=document.createElement('div');el.className='card hot mt';
+  if(m.empty){el.innerHTML='<div class="h2" style="margin-top:0">Exposure Map</div><p class="small muted">Run some recon and forensics first — the map scores what you have gathered: email spoofing posture, exposed assets, leaks, location leakage and lookalikes, with fixes for each.</p>';P.appendChild(el);scrollP(P);return}
+  const col=['#5a4b4b','#7CFC9A','#9cff57','#ffb020','#ff6b3c','#ff2233'];
+  el.innerHTML=`<div class="row between"><div class="h2" style="margin:0">Exposure Map</div><span class="tag" style="border-color:${m.overall>=50?'#ff2233':'#ffb020'};color:${m.overall>=50?'#ff2233':'#ffb020'}">${m.level} · ${m.overall}</span></div>
+   <p class="tiny muted mt">Defensive posture of the assets in this case. Each item is something to harden, not a way in.</p>
+   ${m.cats.map(cat=>`<div class="cat"><div class="row between"><b class="wht">${esc(cat.name)}</b><span class="tag" style="border-color:${col[cat.score]};color:${col[cat.score]}">${cat.level}</span></div>
+     <div class="bar mt"><i style="width:${cat.score*20}%"></i></div>
+     ${cat.items.length?`<div class="tiny mt" style="color:#d8c8c8">${cat.items.slice(0,8).map(esc).join('<br>')}${cat.items.length>8?`<br><span class="muted">+${cat.items.length-8} more</span>`:''}</div>`:''}
+     <div class="tiny mt" style="color:#8fd0a0">▸ Fix: ${esc(cat.fix)}</div></div>`).join('')}
+   <div class="mt"><button class="btn sm" id="tm-report">Add to PDF report</button></div>`;
+  P.appendChild(el);scrollP(P);
+  $('#tm-report',P)&&($('#tm-report',P).onclick=()=>{c._exposure=m;save();buildReport(c)})}
+
+function vPatternMap(P){const c=cur();const m=patternMap(c);P.innerHTML='';const el=document.createElement('div');el.className='card hot mt';
+  if(m.empty){el.innerHTML='<div class="h2" style="margin-top:0">Pattern Map</div><p class="small muted">Add a few domains and IPs, run recon, and this finds what they share — same hosting, ASN, subnet, registrar or mail provider — plus timeline peaks and the most-connected nodes.</p>';P.appendChild(el);scrollP(P);return}
+  el.innerHTML=`<div class="h2" style="margin-top:0">Pattern Map</div>
+   ${m.clusters.length?`<div class="tiny muted">Shared-infrastructure correlations:</div>${m.clusters.map(cl=>`<div class="cat"><b class="red tiny">${esc(cl.kind)}</b><div class="tiny" style="color:#cfc">${esc(cl.key)}</div><div class="tiny mt" style="color:#d8c8c8">${cl.members.map(esc).join(' · ')}</div></div>`).join('')}`:'<p class="tiny muted">No shared infrastructure found yet.</p>'}
+   ${m.hubs.length?`<div class="h2">Most-connected nodes</div>${m.hubs.map(h=>`<div class="tiny">${esc(h.v)} <span class="muted">(${h.t}, ${h.d} links)</span></div>`).join('')}`:''}
+   <div class="h2">Graph structure</div><p class="tiny muted">${m.components} cluster(s), largest has ${m.largest} nodes.</p>
+   ${m.timeline.length?`<div class="h2">Activity by month</div><div class="tiny mono">${m.timeline.map(([mo,n])=>esc(mo)+'  '+'█'.repeat(Math.min(24,n))+' '+n).join('<br>')}</div>`:''}`;
+  P.appendChild(el);scrollP(P)}
 /* ================= link-analysis canvas ================= */
 function GraphView(host){const c=cur();if(!c)return;
   host.innerHTML=`<div id="gwrap"><canvas id="gcv"></canvas>
@@ -684,6 +837,9 @@ async function analyzeImage(file,host,existing){const out=$('#fx-out',host);out.
   try{const buf=await file.arrayBuffer();const meta=parseImageMeta(buf);const url=URL.createObjectURL(new Blob([buf],{type:file.type||'image/jpeg'}));
     let img,dims=null;try{img=await loadImg(url);dims={w:img.naturalWidth,h:img.naturalHeight}}catch(e){out.innerHTML=`<div class="card err">${esc(e.message)}</div>`;return}
     const fn=filenameIntel(file.name),xf=xmpFacts(meta.xmp),man=manipulationSignals(meta,file,dims);
+    const app=scanAppended(buf);if(app.trailing>24){man.signals.unshift(['r',`${app.trailing.toLocaleString()} bytes hidden AFTER the image ends — possible concealed data`]);man.score+=3}
+    app.embeds.forEach(em=>{man.signals.unshift(['r',`Embedded ${em.name} signature at offset ${em.offset} — polyglot / hidden archive`]);man.score+=2});
+    let embThumb=null;if(meta._thumb){try{embThumb=URL.createObjectURL(new Blob([new Uint8Array(buf,meta._thumb.pos,meta._thumb.len)],{type:'image/jpeg'}))}catch(e){}}
     const t=meta.tags;const gps=meta.gps;const thumb=await thumbData(img);const dh=dHash(img),ah=aHash(img);
     const kv=[];const push=(k,v)=>{if(v!=null&&v!=='')kv.push([k,v])};
     push('File',file.name);push('Format',meta.format);push('Size',dims?dims.w+' × '+dims.h:'');push('Bytes',file.size.toLocaleString());
@@ -699,6 +855,7 @@ async function analyzeImage(file,host,existing){const out=$('#fx-out',host);out.
       <div class="h2">Manipulation signals (score ${man.score})</div>${man.signals.map(([k,s])=>`<div class="mit"><b class="${k==='r'?'red':k==='a'?'amb':'muted'}">${k==='r'?'●':k==='a'?'▲':'○'}</b><span>${esc(s)}</span></div>`).join('')}
       <div class="row mt"><button class="btn sm" id="fx-ela">Run ELA</button><button class="btn sm" id="fx-save">${existing?'Re-saved':'+ Save to case'}</button></div>
       <div id="fx-ela-out"></div>
+      ${embThumb?`<div class="h2">Embedded camera thumbnail</div><div class="imgbox" style="max-width:220px"><img src="${embThumb}"></div><p class="tiny muted mt">The camera's own preview, stored in EXIF. If it shows more than the main image, the photo was cropped after capture.</p>`:''}
       <div class="h2">Perceptual hash</div><p class="mono tiny mono-break">dHash ${dh}<br>aHash ${ah}</p>
       ${existing?matchList(existing,dh):dupNote(dh)}
       <details class="mt"><summary>All metadata (${kv.length})</summary><dl class="kv mt">${kv.map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(String(v).slice(0,160))}</dd>`).join('')}</dl>${meta.segments?`<p class="tiny muted mt">JPEG segments: ${meta.segments.join(' ')}</p>`:''}</details></div>`;
@@ -726,8 +883,9 @@ async function analyzeDoc(file,host,kind){const out=$('#fx-out',host);out.innerH
       if(m.lastModifiedBy&&m.lastModifiedBy!==m.creator)findings.push(['a',`Last edited by a different person: ${m.lastModifiedBy}`]);
       if(m.company)findings.push(['w','Company metadata: '+m.company]);}
     else{title='Raw file';}
-    const strs=extractStrings(buf,6,120);
+    const strs=extractStrings(buf,6,400);const secrets=scanSecrets(strs.join('\n'));
     out.innerHTML=`<div class="card hot"><div class="h2" style="margin-top:0">${esc(title)} · ${esc(file.name)}</div>
+      ${secrets.length?`<div class="card" style="background:#1a0306;border-color:#ff2233"><b class="red">⚠ ${secrets.length} possible secret(s)</b>${secrets.map(s=>`<div class="tiny mt"><span class="tag r">${esc(s.name)}</span> <span class="mono mono-break">${esc(s.value)}</span></div>`).join('')}</div>`:''}
       ${findings.length?findings.map(([k,s])=>`<div class="mit"><b class="${k==='r'?'red':k==='a'?'amb':'muted'}">${k==='r'?'●':k==='a'?'▲':'○'}</b><span>${esc(s)}</span></div>`).join(''):''}
       <dl class="kv mt">${kv.filter(x=>x[1]!=null&&x[1]!=='').map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(String(v).slice(0,200))}</dd>`).join('')}</dl>
       <div class="h2">Hashes</div><p class="mono tiny mono-break">MD5 ${h.md5}<br>SHA1 ${h.sha1}<br>SHA256 ${h.sha256}</p>
@@ -766,6 +924,8 @@ function vTimeline(host){const c=cur();const ev=[...c.events].sort((a,b)=>String
 function vMore(host){const c=cur();host.innerHTML=`<div class="h1">Case & Tools</div>
   <div class="card"><div class="row between"><div><b class="wht">${esc(c.name)}</b><div class="tiny muted">created ${esc(fmtD(c.created))}</div></div><button class="btn xs" id="m-rename">RENAME</button></div></div>
   <div class="tools">
+    <div class="tool" id="m-threat"><i>◎</i><b>Threat Map</b><span>Exposure & posture + fixes</span></div>
+    <div class="tool" id="m-pattern"><i>⊞</i><b>Pattern Map</b><span>Shared infra · clusters</span></div>
     <div class="tool" id="m-report"><i>▦</i><b>Report (PDF)</b><span>Full dossier → print to PDF</span></div>
     <div class="tool" id="m-email"><i>✉</i><b>Email Headers</b><span>Hops · origin IP · spoof flags</span></div>
     <div class="tool" id="m-extract"><i>⛃</i><b>IOC Extractor</b><span>Pull indicators from text</span></div>
@@ -797,19 +957,29 @@ function vMore(host){const c=cur();host.innerHTML=`<div class="h1">Case & Tools<
   $('#m-pass',host).onclick=()=>passPanel(P);
   $('#m-search',host).onclick=()=>searchPanel(P);
   $('#m-iocexp',host).onclick=()=>iocExportPanel(P);
+  $('#m-threat',host).onclick=()=>vThreatMap(P);
+  $('#m-pattern',host).onclick=()=>vPatternMap(P);
   P.scrollIntoView&&setTimeout(()=>{},0);}
 function scrollP(P){setTimeout(()=>{P.scrollIntoView({behavior:'smooth',block:'start'})},60)}
 function emailPanel(P){P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">Email Header Analyzer</div><textarea class="in" id="em-in" placeholder="Paste the full raw email headers (or the whole .eml). In most apps: Show original / View source."></textarea><div class="row mt"><button class="btn pri" id="em-go">ANALYZE</button></div><div id="em-out" class="mt"></div></div>`;scrollP(P);
-  $('#em-go',P).onclick=()=>{const r=analyzeEmailHeaders($('#em-in',P).value);const o=$('#em-out',P);
+  $('#em-go',P).onclick=()=>{const r=enrichEmail($('#em-in',P).value);const o=$('#em-out',P);
+    if(r.urlMismatch)r.flags.unshift(['r','Links point to a domain different from the sender']);
+    if(r.riskyAttach.length)r.flags.unshift(['r','Risky attachment type: '+r.riskyAttach.join(', ')]);
+    if(r.slowHops.length)r.flags.push(['a',r.slowHops.length+' slow relay hop(s) (>60s) — possible staging']);
     o.innerHTML=`${r.flags.map(([k,s])=>`<div class="mit"><b class="${k==='r'?'red':k==='a'?'amb':'muted'}">${k==='r'?'●':k==='a'?'▲':'○'}</b><span>${esc(s)}</span></div>`).join('')}
     <dl class="kv mt"><dt>From</dt><dd>${esc(r.from)}</dd>${r.returnPath?`<dt>Return-Path</dt><dd>${esc(r.returnPath)}</dd>`:''}${r.replyTo?`<dt>Reply-To</dt><dd>${esc(r.replyTo)}</dd>`:''}<dt>Subject</dt><dd>${esc(r.subject)}</dd><dt>Date</dt><dd>${esc(r.date)}</dd>${r.originIP?`<dt>Origin IP</dt><dd>${esc(r.originIP)}</dd>`:''}${r.mailer?`<dt>Mailer</dt><dd>${esc(r.mailer)}</dd>`:''}<dt>Auth</dt><dd>SPF ${esc(r.spf||'—')} · DKIM ${esc(r.dkim||'—')} · DMARC ${esc(r.dmarc||'—')}</dd></dl>
-    ${r.hops.length?`<details class="mt"><summary>Relay chain (${r.hopCount} hops)</summary>${r.hops.map((h,i)=>`<div class="tiny mt">${i+1}. ${esc(h.from||'?')} → ${esc(h.by||'?')} ${h.ip?'<span class="red">['+esc(h.ip)+']</span>':''}<br><span class="muted">${esc(h.date)}</span></div>`).join('')}</details>`:''}
-    ${r.originIP?`<button class="btn sm mt" id="em-ip">+ Add origin IP to case</button>`:''}`;
-    $('#em-ip',o)&&($('#em-ip',o).onclick=()=>{addEntity('host',r.originIP,{source:'email header'});if(r.fromDom)addEntity('domain',r.fromDom,{source:'email'});const c=cur();delete c.view._laid;toast('Added')})}}
-function hashPanel(P){P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">Hash Toolkit</div><label class="lb">Hash a file</label><input type="file" id="hs-f" class="in"><label class="lb">or hash text</label><input class="in" id="hs-t" placeholder="type or paste text"><div class="row mt"><button class="btn" id="hs-tg">HASH TEXT</button></div><div id="hs-out" class="mt tiny muted">MD5, SHA-1, SHA-256 computed on-device.</div></div>`;scrollP(P);
+    ${r.hops.length?`<details class="mt"><summary>Relay chain (${r.hopCount} hops)</summary>${r.hops.map((h,i)=>`<div class="tiny mt">${i+1}. ${esc(h.from||'?')} → ${esc(h.by||'?')} ${h.ip?'<span class="red">['+esc(h.ip)+']</span>':''}${r.delays[i-1]?' <span class="muted">+'+r.delays[i-1].sec+'s</span>':''}<br><span class="muted">${esc(h.date)}</span></div>`).join('')}</details>`:''}
+    ${r.urlHosts.length?`<details class="mt"><summary>Links in body (${r.urls.length})</summary><div class="tiny mt">Hosts: ${r.urlHosts.map(esc).join(', ')}</div><div class="mono tiny mono-break mt">${r.urls.map(esc).join('<br>')}</div></details>`:''}
+    ${r.attachments.length?`<details class="mt"><summary>Attachments (${r.attachments.length})</summary><div class="tiny mt">${r.attachments.map(a=>r.riskyAttach.includes(a)?'<span class="red">'+esc(a)+'</span>':esc(a)).join('<br>')}</div></details>`:''}
+    <div class="row wrap mt">${r.originIP?`<button class="btn sm" id="em-ip">+ Origin IP</button>`:''}${r.urlHosts.length?`<button class="btn sm" id="em-urls">+ Link hosts</button>`:''}</div>`;
+    $('#em-ip',o)&&($('#em-ip',o).onclick=()=>{addEntity('host',r.originIP,{source:'email header'});if(r.fromDom)addEntity('domain',r.fromDom,{source:'email'});const c=cur();delete c.view._laid;toast('Added')});
+    $('#em-urls',o)&&($('#em-urls',o).onclick=()=>{r.urlHosts.forEach(h=>addEntity('domain',h,{source:'email body'}));const c=cur();delete c.view._laid;toast(r.urlHosts.length+' host(s) added')})}}
+function hashPanel(P){P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">Hash Toolkit</div><label class="lb">Hash a file</label><input type="file" id="hs-f" class="in"><label class="lb">or hash text</label><input class="in" id="hs-t" placeholder="type or paste text"><div class="row mt"><button class="btn" id="hs-tg">HASH TEXT</button></div><div id="hs-out" class="mt tiny muted">MD5, SHA-1, SHA-256 computed on-device.</div>
+  <div class="h2">Identify a hash</div><input class="in" id="hs-id" placeholder="paste an unknown hash"><div id="hs-idout" class="mt tiny muted">Guesses the algorithm from length and format.</div></div>`;scrollP(P);
   const show=h=>{$('#hs-out',P).innerHTML=`<p class="mono tiny mono-break">MD5&nbsp;&nbsp;&nbsp;&nbsp;${h.md5}<br>SHA1&nbsp;&nbsp;&nbsp;${h.sha1}<br>SHA256&nbsp;${h.sha256}${h.size!=null?'<br><span class="muted">'+h.size.toLocaleString()+' bytes</span>':''}</p>`};
   $('#hs-f',P).onchange=async e=>{const f=e.target.files[0];if(!f)return;$('#hs-out',P).innerHTML='<span class="spin"></span>';show(await hashFile(await f.arrayBuffer()))};
-  $('#hs-tg',P).onclick=async()=>{const t=$('#hs-t',P).value;if(!t)return;show(await hashFile(enc.encode(t)))}}
+  $('#hs-tg',P).onclick=async()=>{const t=$('#hs-t',P).value;if(!t)return;show(await hashFile(enc.encode(t)))};
+  $('#hs-id',P).oninput=e=>{const v=e.target.value.trim();$('#hs-idout',P).innerHTML=v?('Likely: <span class="red">'+esc(hashIdentify(v).join(', '))+'</span>'):'Guesses the algorithm from length and format.'}}
 function decodePanel(P){const ops=[['b64d','Base64 decode'],['b64e','Base64 encode'],['urld','URL decode'],['urle','URL encode'],['hexd','Hex → text'],['hexe','Text → hex'],['rot13','ROT13'],['jwt','JWT decode'],['ts','Unix time → date']];
   P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">Decoder Bench</div><textarea class="in" id="dc-in" placeholder="paste input"></textarea><label class="lb">Operation</label><select class="in" id="dc-op">${ops.map(o=>`<option value="${o[0]}">${o[1]}</option>`).join('')}</select><div class="row mt"><button class="btn pri" id="dc-go">RUN</button><button class="btn" id="dc-cp">COPY OUT</button></div><pre class="mono tiny mono-break mt" id="dc-out" style="white-space:pre-wrap;background:#000;border:1px solid var(--line2);border-radius:3px;padding:8px;min-height:40px"></pre></div>`;scrollP(P);
   const run=()=>{$('#dc-out',P).textContent=tryDecode($('#dc-op',P).value,$('#dc-in',P).value)};
@@ -906,6 +1076,8 @@ function buildReport(c){const S2=S;const by={};c.entities.forEach(e=>by[e.type]=
   html+=`<div class="pg">`;
   if(ev.length)html+=sec('Timeline',`<table><tr><th>Date</th><th>Event</th><th>Source</th></tr>${ev.map(e=>`<tr><td class="mono">${esc(fmtD(e.date))}</td><td>${esc(e.title)}${e.detail?' — '+esc(e.detail):''}</td><td>${esc(e.src)}</td></tr>`).join('')}</table>`);
   if(findings.length)html+=sec('Findings & Notes',`<ul>${findings.map(f=>`<li>${esc(f.value)}${f.notes?` <span class="mono small">(${esc(f.notes)})</span>`:''}</li>`).join('')}</ul>`);
+  const exp=c._exposure||(typeof exposureMap==='function'?exposureMap(c):null);
+  if(exp&&!exp.empty)html+=sec('Exposure Map',`<p class="small">Overall exposure: <span class="pill" style="background:${exp.overall>=50?'#c4001a':'#b58900'}">${esc(exp.level)} (${exp.overall})</span></p><table><tr><th>Category</th><th>Level</th><th>Recommended fix</th></tr>${exp.cats.map(cat=>`<tr><td>${esc(cat.name)}</td><td>${esc(cat.level)}</td><td>${esc(cat.fix)}</td></tr>`).join('')}</table>`);
   const graphImg=window._graphPNG&&window._graphPNG();if(graphImg)html+=sec('Link Graph',`<img src="${graphImg}" style="width:100%;border:1px solid #ccc">`);
   html+=`<h2>Methodology & Sources</h2><p class="small">Data gathered on-device via DNS-over-HTTPS (Cloudflare/Google), certificate transparency (crt.sh), RDAP (rdap.org), the Wayback Machine (archive.org) and HaveIBeenPwned k-anonymity password ranges. Image metadata parsed locally; no file left the device. Absence of evidence is not evidence of absence — metadata can be stripped or forged.</p>`;
   html+=`<p class="small" style="margin-top:14px;color:#888">Generated by Dark Raptor · ${esc(date)} · Authorised assessment use only.</p></div>`;
