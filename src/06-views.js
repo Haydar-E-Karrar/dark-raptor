@@ -269,6 +269,7 @@ function vMore(host){const c=cur();host.innerHTML=`<div class="h1">Case & Tools<
     <div class="tool" id="m-qr"><i>▦</i><b>QR Generator</b><span>Link · WiFi · contact · more</span></div>
     <div class="tool" id="m-foot"><i>⦿</i><b>My Footprint</b><span>Find & remove your exposure</span></div>
     <div class="tool" id="m-social"><i>◍</i><b>Social Self-Check</b><span>Your handle · posting pattern</span></div>
+    <div class="tool" id="m-res"><i>⛨</i><b>Defensive Resources</b><span>Protect yourself · tripwires</span></div>
     <div class="tool" id="m-iocexp"><i>⇪</i><b>Export IOCs</b><span>CSV · MISP · STIX</span></div>
     <div class="tool" id="m-export"><i>⤓</i><b>Backup / Vault</b><span>Encrypted export</span></div>
     <div class="tool" id="m-cases"><i>▤</i><b>Switch case</b><span>${S.cases.length} case(s)</span></div>
@@ -299,6 +300,7 @@ function vMore(host){const c=cur();host.innerHTML=`<div class="h1">Case & Tools<
   $('#m-qr',host).onclick=()=>qrPanel(P);
   $('#m-foot',host).onclick=()=>footprintPanel(P);
   $('#m-social',host).onclick=()=>socialPanel(P);
+  $('#m-res',host).onclick=()=>resourcesPanel(P);
   P.scrollIntoView&&setTimeout(()=>{},0);}
 function scrollP(P){setTimeout(()=>{P.scrollIntoView({behavior:'smooth',block:'start'})},60)}
 function emailPanel(P){P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">Email Header Analyzer</div><textarea class="in" id="em-in" placeholder="Paste the full raw email headers (or the whole .eml). In most apps: Show original / View source."></textarea><div class="row mt"><button class="btn pri" id="em-go">ANALYZE</button></div><div id="em-out" class="mt"></div></div>`;scrollP(P);
@@ -375,6 +377,19 @@ const BROKERS=[
   ['Radaris','https://radaris.com/control/privacy'],['PeekYou','https://www.peekyou.com/about/contact/optout/'],
   ['Nuwber','https://nuwber.com/removal/link'],['USPhoneBook','https://www.usphonebook.com/opt-out'],
   ['InstantCheckmate','https://www.instantcheckmate.com/opt-out/'],['Pipl','https://pipl.com/personal-information-removal-request']];
+function resourcesPanel(P){const items=[
+  ['Have I Been Pwned','Check if YOUR email is in a breach','https://haveibeenpwned.com/'],
+  ['Canary Tokens','Plant free tripwire tokens that alert you if someone opens your file or link','https://canarytokens.org/'],
+  ['What is my IP','See your own public IP and what it reveals','https://whatismyipaddress.com/'],
+  ['Google: Results about you','Find and request removal of your info from Google','https://myactivity.google.com/results-about-you'],
+  ['Firefox Monitor','Breach monitoring for your own email','https://monitor.mozilla.org/'],
+  ['Google Account Security Checkup','Review devices, sessions and 2FA on your account','https://myaccount.google.com/security-checkup'],
+  ['Have I Been Pwned — Passwords','Check a password against breaches (also built into Recon)','https://haveibeenpwned.com/Passwords']];
+  P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">Defensive Resources</div>
+   <p class="small muted">The self-protection tools from your list — these defend <b>you</b>, not target others.</p>
+   ${items.map(it=>`<div class="mit" style="align-items:flex-start"><b class="red" style="width:auto">⛨</b><div class="grow"><div class="wht small">${esc(it[0])}</div><div class="tiny muted">${esc(it[1])}</div></div><button class="btn xs" data-open="${esc(it[2])}">OPEN ▸</button></div>`).join('')}
+   <p class="tiny muted mt">The targeting and lookup services from the rest of that list aren't included — they identify and track other people, and the SIM/CNIC ones run on leaked citizen data.</p></div>`;scrollP(P);
+  P.addEventListener('click',ev=>{const o=ev.target.closest('[data-open]');if(o){ev.preventDefault();openURL(o.dataset.open)}});}
 function socialPanel(P){const c=cur();
   P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">Social Self-Check</div>
    <p class="small muted">See what <b>your own</b> profile exposes, so you can lock it down. Paste what you have — the app can't read Instagram directly (login + CORS), so it works from what you give it or your IG data export.</p>
@@ -490,7 +505,8 @@ function qrPanel(P){const kinds=[['url','Website / link'],['text','Plain text'],
   drawFields();$('#qr-kind',P).onchange=()=>{drawFields();$('#qr-out',P).innerHTML=''};
   $('#qr-go',P).onclick=()=>{const k=$('#qr-kind',P).value;const f={};$$('#qr-fields [data-f]',P).forEach(el=>f[el.dataset.f]=el.value.trim());
     const payload=qrPayload(k,f);if(!payload){toast('Fill in the fields','bad');return}
-    try{const r=renderQR(payload,320,'#0a0a0a','#ffffff');const o=$('#qr-out',P);o.innerHTML=`<div style="background:#fff;display:inline-block;padding:10px;border-radius:6px"></div><p class="tiny muted mt">version ${r.version} · EC ${r.level} · ${esc(payload.length>48?payload.slice(0,48)+'…':payload)}</p><div class="row mt" style="justify-content:center"><button class="btn sm" id="qr-dl">DOWNLOAD PNG</button><button class="btn sm" id="qr-cp">COPY TEXT</button></div>`;
+    try{const r=renderQR(payload,560,'#000000','#ffffff');r.canvas.style.width='100%';r.canvas.style.maxWidth='320px';r.canvas.style.imageRendering='pixelated';
+      const o=$('#qr-out',P);o.innerHTML=`<div style="position:relative;z-index:1001;background:#fff;display:inline-block;padding:16px;border-radius:6px"></div><p class="tiny muted mt">version ${r.version} · EC ${r.level} · ${esc(payload.length>48?payload.slice(0,48)+'…':payload)}</p><p class="tiny amb">Scanning off the screen can be unreliable — for a clean scan, tap Download PNG and scan that image.</p><div class="row mt" style="justify-content:center"><button class="btn sm" id="qr-dl">DOWNLOAD PNG</button><button class="btn sm" id="qr-cp">COPY TEXT</button></div>`;
       o.querySelector('div').appendChild(r.canvas);
       $('#qr-dl',o).onclick=()=>r.canvas.toBlob(b=>download('qr.png',b,'image/png'),'image/png');
       $('#qr-cp',o).onclick=()=>copy(payload)}
