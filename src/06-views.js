@@ -266,6 +266,7 @@ function vMore(host){const c=cur();host.innerHTML=`<div class="h1">Case & Tools<
     <div class="tool" id="m-wallet"><i>⬡</i><b>Wallet Check</b><span>Validate BTC · ETH · more</span></div>
     <div class="tool" id="m-macip"><i>⚇</i><b>MAC / IP Finder</b><span>Vendor · your IP · resolve</span></div>
     <div class="tool" id="m-chrono"><i>☀</i><b>Chronolocation</b><span>Sun angle from time + place</span></div>
+    <div class="tool" id="m-qr"><i>▦</i><b>QR Generator</b><span>Link · WiFi · contact · more</span></div>
     <div class="tool" id="m-iocexp"><i>⇪</i><b>Export IOCs</b><span>CSV · MISP · STIX</span></div>
     <div class="tool" id="m-export"><i>⤓</i><b>Backup / Vault</b><span>Encrypted export</span></div>
     <div class="tool" id="m-cases"><i>▤</i><b>Switch case</b><span>${S.cases.length} case(s)</span></div>
@@ -293,6 +294,7 @@ function vMore(host){const c=cur();host.innerHTML=`<div class="h1">Case & Tools<
   $('#m-wallet',host).onclick=()=>walletPanel(P);
   $('#m-macip',host).onclick=()=>macipPanel(P);
   $('#m-chrono',host).onclick=()=>chronoPanel(P);
+  $('#m-qr',host).onclick=()=>qrPanel(P);
   P.scrollIntoView&&setTimeout(()=>{},0);}
 function scrollP(P){setTimeout(()=>{P.scrollIntoView({behavior:'smooth',block:'start'})},60)}
 function emailPanel(P){P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">Email Header Analyzer</div><textarea class="in" id="em-in" placeholder="Paste the full raw email headers (or the whole .eml). In most apps: Show original / View source."></textarea><div class="row mt"><button class="btn pri" id="em-go">ANALYZE</button></div><div id="em-out" class="mt"></div></div>`;scrollP(P);
@@ -361,6 +363,22 @@ function chronoPanel(P,pre){P.innerHTML=`<div class="card hot mt"><div class="h2
     const d=new Date(dtv+'Z');const s=solarPosition(lat,lon,d);const dir=['N','NE','E','SE','S','SW','W','NW'][Math.round(s.azimuth/45)%8];
     $('#ch-out',P).innerHTML=`<dl class="kv"><dt>Sun elevation</dt><dd>${s.elevation}° ${s.elevation<=0?'<span class="red">(below horizon — night/twilight)</span>':s.elevation<10?'(low — long shadows, near sunrise/sunset)':s.elevation>60?'(high — short shadows, midday)':'(mid)'}</dd><dt>Sun azimuth</dt><dd>${s.azimuth}° (from ${dir})</dd><dt>Shadows point</dt><dd>toward ${['S','SW','W','NW','N','NE','E','SE'][Math.round(s.azimuth/45)%8]}</dd></dl>
     <p class="tiny muted mt">If the photo's shadows or sun position don't match this, the stated time or place is wrong. Daylight here means the sun is above the horizon.</p>`}}
+function qrPanel(P){const kinds=[['url','Website / link'],['text','Plain text'],['wifi','WiFi network'],['vcard','Contact card'],['email','Email'],['tel','Phone call'],['sms','SMS message'],['geo','Map location'],['app','App / deep link']];
+  const fields={url:[['url','URL','example.com']],text:[['text','Text','']],wifi:[['ssid','Network name',''],['pass','Password',''],['enc','Security (WPA/WEP/nopass)','WPA']],vcard:[['first','First name',''],['last','Last name',''],['org','Organisation',''],['tel','Phone',''],['email','Email',''],['url','Website','']],email:[['email','To',''],['subject','Subject','']],tel:[['tel','Number','']],sms:[['tel','Number',''],['text','Message','']],geo:[['lat','Latitude',''],['lon','Longitude','']],app:[['scheme','URL scheme','myapp://open or https://…']]};
+  P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">QR Generator</div>
+   <label class="lb">Type</label><select class="in" id="qr-kind">${kinds.map(k=>`<option value="${k[0]}">${k[1]}</option>`).join('')}</select>
+   <div id="qr-fields"></div>
+   <div class="row mt"><button class="btn pri" id="qr-go">GENERATE</button></div>
+   <div id="qr-out" class="mt" style="text-align:center"></div></div>`;scrollP(P);
+  const drawFields=()=>{const k=$('#qr-kind',P).value;$('#qr-fields',P).innerHTML=fields[k].map(f=>`<label class="lb">${esc(f[1])}</label><input class="in" data-f="${f[0]}" placeholder="${esc(f[2])}" value="${f[0]==='enc'?'WPA':''}" autocomplete="off">`).join('')};
+  drawFields();$('#qr-kind',P).onchange=()=>{drawFields();$('#qr-out',P).innerHTML=''};
+  $('#qr-go',P).onclick=()=>{const k=$('#qr-kind',P).value;const f={};$$('#qr-fields [data-f]',P).forEach(el=>f[el.dataset.f]=el.value.trim());
+    const payload=qrPayload(k,f);if(!payload){toast('Fill in the fields','bad');return}
+    try{const r=renderQR(payload,320,'#0a0a0a','#ffffff');const o=$('#qr-out',P);o.innerHTML=`<div style="background:#fff;display:inline-block;padding:10px;border-radius:6px"></div><p class="tiny muted mt">version ${r.version} · EC ${r.level} · ${esc(payload.length>48?payload.slice(0,48)+'…':payload)}</p><div class="row mt" style="justify-content:center"><button class="btn sm" id="qr-dl">DOWNLOAD PNG</button><button class="btn sm" id="qr-cp">COPY TEXT</button></div>`;
+      o.querySelector('div').appendChild(r.canvas);
+      $('#qr-dl',o).onclick=()=>r.canvas.toBlob(b=>download('qr.png',b,'image/png'),'image/png');
+      $('#qr-cp',o).onclick=()=>copy(payload)}
+    catch(e){$('#qr-out',P).innerHTML='<span class="amb">'+esc(e.message)+'</span>'}}}
 function iocExportPanel(P){P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">Export IOCs</div><p class="small muted">Export this case's indicators (emails, domains, IPs, URLs) for other tools.</p><div class="row wrap mt"><button class="btn" data-f="csv">CSV</button><button class="btn" data-f="misp">MISP JSON</button><button class="btn" data-f="stix">STIX 2.1</button></div></div>`;scrollP(P);
   $$('[data-f]',P).forEach(b=>b.onclick=()=>{const r=exportIOCs(b.dataset.f);if(!r){toast('Nothing to export','bad');return}download(cur().name.replace(/\W+/g,'_')+'_'+r.name,r.data,r.mime);toast('Exported '+r.name)})}
 function phonePanel(P){P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">Phone Analyzer</div><div class="row"><input class="in grow" id="ph-in" placeholder="03XX XXXXXXX or +CC..." inputmode="tel"><button class="btn pri" id="ph-go">PARSE</button></div><div id="ph-out" class="mt"></div></div>`;
