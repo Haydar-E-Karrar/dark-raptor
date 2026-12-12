@@ -299,6 +299,174 @@ function dHash(img){const g=grayGrid(img,9,8);const b=[];for(let y=0;y<8;y++)for
 function aHash(img){const g=grayGrid(img,8,8);const m=g.reduce((a,b)=>a+b,0)/64;return bitsHex(g.map(v=>v>m?1:0))}
 function hamming(a,b){if(!a||!b||a.length!==b.length)return 64;let d=0;for(let i=0;i<a.length;i++){let x=parseInt(a[i],16)^parseInt(b[i],16);while(x){d+=x&1;x>>=1}}return d}
 async function thumbData(img,max=180){const r=Math.min(1,max/Math.max(img.naturalWidth,img.naturalHeight));const c=cvs(Math.round(img.naturalWidth*r),Math.round(img.naturalHeight*r));c.getContext('2d').drawImage(img,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.72)}
+/* ================= analyst tools (keyless, on-device) ================= */
+
+/* ---------- MD5 (crypto.subtle has no MD5) ---------- */
+function md5(bytes){
+  function rl(x,c){return(x<<c)|(x>>>(32-c))}
+  function au(a,b){const l=(a&0xFFFF)+(b&0xFFFF),h=(a>>16)+(b>>16)+(l>>16);return(h<<16)|(l&0xFFFF)}
+  function cmn(q,a,b,x,s,t){return au(rl(au(au(a,q),au(x,t)),s),b)}
+  const FF=(a,b,c,d,x,s,t)=>cmn((b&c)|(~b&d),a,b,x,s,t),GG=(a,b,c,d,x,s,t)=>cmn((b&d)|(c&~d),a,b,x,s,t),
+        HH=(a,b,c,d,x,s,t)=>cmn(b^c^d,a,b,x,s,t),II=(a,b,c,d,x,s,t)=>cmn(c^(b|~d),a,b,x,s,t);
+  const data=bytes instanceof Uint8Array?bytes:new Uint8Array(bytes);const n=data.length;
+  const words=[];for(let i=0;i<n;i++)words[i>>2]=(words[i>>2]||0)|(data[i]<<((i%4)*8));
+  words[n>>2]=(words[n>>2]||0)|(0x80<<((n%4)*8));
+  const bits=n*8;const len=(((n+8)>>6)+1)*16;while(words.length<len)words.push(0);words[len-2]=bits&0xFFFFFFFF;words[len-1]=Math.floor(bits/0x100000000);
+  let a=1732584193,b=-271733879,c=-1732584194,d=271733878;
+  for(let i=0;i<words.length;i+=16){const oa=a,ob=b,oc=c,od=d;
+    a=FF(a,b,c,d,words[i],7,-680876936);d=FF(d,a,b,c,words[i+1],12,-389564586);c=FF(c,d,a,b,words[i+2],17,606105819);b=FF(b,c,d,a,words[i+3],22,-1044525330);
+    a=FF(a,b,c,d,words[i+4],7,-176418897);d=FF(d,a,b,c,words[i+5],12,1200080426);c=FF(c,d,a,b,words[i+6],17,-1473231341);b=FF(b,c,d,a,words[i+7],22,-45705983);
+    a=FF(a,b,c,d,words[i+8],7,1770035416);d=FF(d,a,b,c,words[i+9],12,-1958414417);c=FF(c,d,a,b,words[i+10],17,-42063);b=FF(b,c,d,a,words[i+11],22,-1990404162);
+    a=FF(a,b,c,d,words[i+12],7,1804603682);d=FF(d,a,b,c,words[i+13],12,-40341101);c=FF(c,d,a,b,words[i+14],17,-1502002290);b=FF(b,c,d,a,words[i+15],22,1236535329);
+    a=GG(a,b,c,d,words[i+1],5,-165796510);d=GG(d,a,b,c,words[i+6],9,-1069501632);c=GG(c,d,a,b,words[i+11],14,643717713);b=GG(b,c,d,a,words[i],20,-373897302);
+    a=GG(a,b,c,d,words[i+5],5,-701558691);d=GG(d,a,b,c,words[i+10],9,38016083);c=GG(c,d,a,b,words[i+15],14,-660478335);b=GG(b,c,d,a,words[i+4],20,-405537848);
+    a=GG(a,b,c,d,words[i+9],5,568446438);d=GG(d,a,b,c,words[i+14],9,-1019803690);c=GG(c,d,a,b,words[i+3],14,-187363961);b=GG(b,c,d,a,words[i+8],20,1163531501);
+    a=GG(a,b,c,d,words[i+13],5,-1444681467);d=GG(d,a,b,c,words[i+2],9,-51403784);c=GG(c,d,a,b,words[i+7],14,1735328473);b=GG(b,c,d,a,words[i+12],20,-1926607734);
+    a=HH(a,b,c,d,words[i+5],4,-378558);d=HH(d,a,b,c,words[i+8],11,-2022574463);c=HH(c,d,a,b,words[i+11],16,1839030562);b=HH(b,c,d,a,words[i+14],23,-35309556);
+    a=HH(a,b,c,d,words[i+1],4,-1530992060);d=HH(d,a,b,c,words[i+4],11,1272893353);c=HH(c,d,a,b,words[i+7],16,-155497632);b=HH(b,c,d,a,words[i+10],23,-1094730640);
+    a=HH(a,b,c,d,words[i+13],4,681279174);d=HH(d,a,b,c,words[i],11,-358537222);c=HH(c,d,a,b,words[i+3],16,-722521979);b=HH(b,c,d,a,words[i+6],23,76029189);
+    a=HH(a,b,c,d,words[i+9],4,-640364487);d=HH(d,a,b,c,words[i+12],11,-421815835);c=HH(c,d,a,b,words[i+15],16,530742520);b=HH(b,c,d,a,words[i+2],23,-995338651);
+    a=II(a,b,c,d,words[i],6,-198630844);d=II(d,a,b,c,words[i+7],10,1126891415);c=II(c,d,a,b,words[i+14],15,-1416354905);b=II(b,c,d,a,words[i+5],21,-57434055);
+    a=II(a,b,c,d,words[i+12],6,1700485571);d=II(d,a,b,c,words[i+3],10,-1894986606);c=II(c,d,a,b,words[i+10],15,-1051523);b=II(b,c,d,a,words[i+1],21,-2054922799);
+    a=II(a,b,c,d,words[i+8],6,1873313359);d=II(d,a,b,c,words[i+15],10,-30611744);c=II(c,d,a,b,words[i+6],15,-1560198380);b=II(b,c,d,a,words[i+13],21,1309151649);
+    a=II(a,b,c,d,words[i+4],6,-145523070);d=II(d,a,b,c,words[i+11],10,-1120210379);c=II(c,d,a,b,words[i+2],15,718787259);b=II(b,c,d,a,words[i+9],21,-343485551);
+    a=au(a,oa);b=au(b,ob);c=au(c,oc);d=au(d,od)}
+  const toHex=x=>{let s='';for(let i=0;i<4;i++)s+=((x>>(i*8))&0xFF).toString(16).padStart(2,'0');return s};
+  return toHex(a)+toHex(b)+toHex(c)+toHex(d)}
+async function hashFile(bytes){const u=bytes instanceof Uint8Array?bytes:new Uint8Array(bytes);
+  return{md5:md5(u),sha1:await sha('SHA-1',u),sha256:await sha('SHA-256',u),size:u.length}}
+
+/* ---------- ZIP reader + inflate (for docx/xlsx/pptx) ---------- */
+async function inflateRaw(bytes){if(typeof DecompressionStream==='undefined')throw new Error('DecompressionStream unavailable');
+  const ds=new DecompressionStream('deflate-raw');const w=ds.writable.getWriter();w.write(bytes);w.close();
+  const out=[];const r=ds.readable.getReader();for(;;){const{done,value}=await r.read();if(done)break;out.push(value)}
+  let len=0;out.forEach(c=>len+=c.length);const res=new Uint8Array(len);let o=0;out.forEach(c=>{res.set(c,o);o+=c.length});return res}
+async function zipRead(buf,wanted){const dv=new DataView(buf);const u=new Uint8Array(buf);const out={};
+  let eocd=-1;for(let i=dv.byteLength-22;i>=0&&i>dv.byteLength-65558;i--){if(dv.getUint32(i,true)===0x06054b50){eocd=i;break}}
+  if(eocd<0)throw new Error('Not a ZIP/Office file');
+  let cdoff=dv.getUint32(eocd+16,true),cnt=dv.getUint16(eocd+10,true);
+  for(let k=0,p=cdoff;k<cnt&&p+46<=dv.byteLength;k++){if(dv.getUint32(p,true)!==0x02014b50)break;
+    const method=dv.getUint16(p+10,true),csize=dv.getUint32(p+20,true),nlen=dv.getUint16(p+28,true),elen=dv.getUint16(p+30,true),clen=dv.getUint16(p+32,true),lho=dv.getUint32(p+42,true);
+    const name=new TextDecoder().decode(u.subarray(p+46,p+46+nlen));
+    if(!wanted||wanted.includes(name)){const lnlen=dv.getUint16(lho+26,true),lelen=dv.getUint16(lho+28,true);const ds=lho+30+lnlen+lelen;const comp=u.subarray(ds,ds+csize);
+      try{out[name]=method===0?new TextDecoder().decode(comp):new TextDecoder().decode(await inflateRaw(comp))}catch(e){out[name]='';}}
+    p+=46+nlen+elen+clen}
+  return out}
+async function officeMeta(buf){const files=await zipRead(buf,['docProps/core.xml','docProps/app.xml','docProps/custom.xml','[Content_Types].xml']);
+  const core=files['docProps/core.xml']||'',app=files['docProps/app.xml']||'';const g=(x,tag)=>{const m=x.match(new RegExp('<'+tag+'[^>]*>([\\s\\S]*?)</'+tag+'>'));return m?m[1].trim():''};
+  const ct=files['[Content_Types].xml']||'';let kind='Office document';if(/word\//.test(ct))kind='Word (.docx)';else if(/spreadsheetml|xl\//.test(ct))kind='Excel (.xlsx)';else if(/presentationml|ppt\//.test(ct))kind='PowerPoint (.pptx)';
+  return{kind,creator:g(core,'dc:creator'),lastModifiedBy:g(core,'cp:lastModifiedBy'),created:g(core,'dcterms:created'),modified:g(core,'dcterms:modified'),revision:g(core,'cp:revision'),title:g(core,'dc:title'),subject:g(core,'dc:subject'),keywords:g(core,'cp:keywords'),description:g(core,'dc:description'),
+    application:g(app,'Application'),appVersion:g(app,'AppVersion'),company:g(app,'Company'),manager:g(app,'Manager'),template:g(app,'Template'),totalTime:g(app,'TotalTime'),pages:g(app,'Pages')||g(app,'Slides'),words:g(app,'Words'),
+    custom:files['docProps/custom.xml']?[...files['docProps/custom.xml'].matchAll(/name="([^"]+)"[^>]*>\s*<vt:[^>]+>([^<]*)/g)].map(m=>m[1]+'='+m[2]).slice(0,10):[]}}
+
+/* ---------- PDF metadata ---------- */
+function pdfMeta(buf){const u=new Uint8Array(buf);let s='';const lim=Math.min(u.length,3000000);for(let i=0;i<lim;i++)s+=String.fromCharCode(u[i]);
+  const out={pages:(s.match(/\/Type\s*\/Page[^s]/g)||[]).length||(s.match(/\/Type\s*\/Pages/)?'?':0),encrypted:/\/Encrypt\b/.test(s),hasJS:/\/JavaScript\b|\/JS\b|\/OpenAction\b|\/AA\b/.test(s),hasForm:/\/AcroForm\b/.test(s),hasEmbedded:/\/EmbeddedFile/.test(s)};
+  const ver=s.match(/^%PDF-(\d\.\d)/);out.version=ver?ver[1]:'';
+  const infoKeys=['Title','Author','Subject','Keywords','Creator','Producer','CreationDate','ModDate'];infoKeys.forEach(k=>{const m=s.match(new RegExp('/'+k+'\\s*\\(([^)]*)\\)'));if(m&&m[1].trim())out[k]=m[1].replace(/\\(.)/g,'$1').trim();else{const h=s.match(new RegExp('/'+k+'\\s*<([0-9A-Fa-f]+)>'));if(h){try{out[k]=decodeURIComponent(h[1].replace(/(..)/g,'%$1')).replace(/\u0000/g,'').trim()}catch(_){}}}});
+  const a=s.indexOf('<x:xmpmeta');if(a>=0){const b=s.indexOf('</x:xmpmeta>',a);if(b>a)out.xmp=xmpFacts(s.slice(a,b+12))}
+  const fmt=d=>{const m=String(d).match(/D:(\d{4})(\d{2})(\d{2})(\d{2})?(\d{2})?/);return m?`${m[1]}-${m[2]}-${m[3]}${m[4]?' '+m[4]+':'+(m[5]||'00'):''}`:d};
+  if(out.CreationDate)out.CreationDate=fmt(out.CreationDate);if(out.ModDate)out.ModDate=fmt(out.ModDate);return out}
+
+/* ---------- strings extractor ---------- */
+function extractStrings(bytes,min=5,max=800){const u=bytes instanceof Uint8Array?bytes:new Uint8Array(bytes);const res=[];let cur='';
+  for(let i=0;i<u.length&&res.length<max;i++){const c=u[i];if(c>=32&&c<127){cur+=String.fromCharCode(c)}else{if(cur.length>=min)res.push(cur);cur=''}}
+  if(cur.length>=min)res.push(cur);return res}
+
+/* ---------- email header analyzer ---------- */
+function analyzeEmailHeaders(raw){const text=String(raw).replace(/\r\n/g,'\n');const head=text.split(/\n\n/)[0]||text;
+  const lines=head.split('\n');const unfolded=[];for(const l of lines){if(/^[ \t]/.test(l)&&unfolded.length)unfolded[unfolded.length-1]+=' '+l.trim();else unfolded.push(l)}
+  const get=name=>unfolded.filter(l=>l.toLowerCase().startsWith(name.toLowerCase()+':')).map(l=>l.slice(l.indexOf(':')+1).trim());
+  const first=name=>get(name)[0]||'';
+  const received=get('Received');const hops=received.map(r=>{const ip=(r.match(/\[?((?:\d{1,3}\.){3}\d{1,3})\]?/)||[])[1]||'';const from=(r.match(/from\s+([^\s;]+)/i)||[])[1]||'';const by=(r.match(/by\s+([^\s;]+)/i)||[])[1]||'';const date=(r.match(/;\s*(.+)$/)||[])[1]||'';return{from,by,ip,date}}).reverse();
+  const auth=get('Authentication-Results').join(' ')+' '+first('ARC-Authentication-Results');
+  const res={from:first('From'),returnPath:first('Return-Path').replace(/[<>]/g,''),replyTo:first('Reply-To'),to:first('To'),subject:first('Subject'),date:first('Date'),messageId:first('Message-ID'),
+    mailer:first('X-Mailer')||first('User-Agent'),origIP:first('X-Originating-IP').replace(/[\[\]]/g,''),listUnsub:first('List-Unsubscribe'),
+    spf:(auth.match(/spf=(\w+)/i)||[])[1]||'',dkim:(auth.match(/dkim=(\w+)/i)||[])[1]||'',dmarc:(auth.match(/dmarc=(\w+)/i)||[])[1]||'',hops,hopCount:received.length};
+  const fromDom=(res.from.match(/@([^\s>]+)/)||[])[1]||'';const rpDom=(res.returnPath.match(/@([^\s>]+)/)||[])[1]||'';const replyDom=(res.replyTo.match(/@([^\s>]+)/)||[])[1]||'';
+  const flags=[];
+  if(res.spf&&/fail|softfail/i.test(res.spf))flags.push(['r','SPF '+res.spf]);
+  if(res.dkim&&/fail|none/i.test(res.dkim))flags.push(['a','DKIM '+res.dkim]);
+  if(res.dmarc&&/fail/i.test(res.dmarc))flags.push(['r','DMARC '+res.dmarc]);
+  if(fromDom&&rpDom&&fromDom.toLowerCase()!==rpDom.toLowerCase())flags.push(['a',`From domain (${fromDom}) ≠ Return-Path (${rpDom})`]);
+  if(fromDom&&replyDom&&fromDom.toLowerCase()!==replyDom.toLowerCase())flags.push(['a',`Reply-To domain differs (${replyDom})`]);
+  if(!res.spf&&!res.dkim&&!res.dmarc)flags.push(['a','No authentication results present']);
+  if(!flags.length)flags.push(['w','No obvious spoofing flags — authentication passed']);
+  res.flags=flags;res.fromDom=fromDom;res.originIP=res.origIP||(hops[0]&&hops[0].ip)||'';return res}
+
+/* ---------- decoders ---------- */
+function tryDecode(kind,s){s=s.trim();try{
+  if(kind==='b64d')return decodeURIComponent(escape(atob(s.replace(/-/g,'+').replace(/_/g,'/'))));
+  if(kind==='b64e')return btoa(unescape(encodeURIComponent(s)));
+  if(kind==='urld')return decodeURIComponent(s);
+  if(kind==='urle')return encodeURIComponent(s);
+  if(kind==='hexd')return s.replace(/[^0-9a-fA-F]/g,'').replace(/(..)/g,(m,h)=>String.fromCharCode(parseInt(h,16)));
+  if(kind==='hexe')return[...s].map(c=>c.charCodeAt(0).toString(16).padStart(2,'0')).join('');
+  if(kind==='rot13')return s.replace(/[a-zA-Z]/g,c=>String.fromCharCode((c<='Z'?90:122)>=(c=c.charCodeAt(0)+13)?c:c-26));
+  if(kind==='ts'){let n=parseInt(s,10);if(!n)return'invalid';if(s.length<=10)n*=1000;return new Date(n).toISOString()+' UTC'}
+  if(kind==='jwt'){const p=s.split('.');if(p.length<2)return'Not a JWT';const dec=x=>JSON.parse(decodeURIComponent(escape(atob(x.replace(/-/g,'+').replace(/_/g,'/')))));
+    const h=dec(p[0]),b=dec(p[1]);let extra='';if(b.exp)extra='\n\nExpires: '+new Date(b.exp*1000).toISOString()+(b.exp*1000<Date.now()?' (EXPIRED)':'');if(b.iat)extra+='\nIssued: '+new Date(b.iat*1000).toISOString();
+    return'HEADER\n'+JSON.stringify(h,null,2)+'\n\nPAYLOAD\n'+JSON.stringify(b,null,2)+extra}
+}catch(e){return'decode error: '+e.message}return''}
+
+/* ---------- passphrase ---------- */
+const WL='able acid aged army atom aunt back band bank bare bark barn base bath beam bean bear beat beef bell belt bend best bike bird bite blue boat body bold bolt bone book boot born boss both bowl bulk bull bush busy cake calm camp cane card care cart case cash cave cell chat chef chip city clam claw clay clip club coal coat code coin cold comb cone cook cool cope copy cord core cork corn cost crew crop cube cult curl dark dart dash data date dawn deal dean deep deer desk dial dice diet dirt dish dock doll dome door dose dove drag draw drum dual duck dune dusk dust duty earn east easy edge exit face fact fade fair fall farm fast fate fawn fear feat feed feel fell fern file fill film find fine fire firm fish five flag flat flax flee flew flex flip flow foam fold font food foot fork form fort four fuel full fund gain game gate gear gift gold golf gone good gram gray grid grim grip grit gulf hair half hall hand hard hare harm hawk haze head heal heap heat heir herd here hero hide high hill hint hive hold hole holy hood hook hope horn host hour huge hull hunt hush icon idea inch iron isle item jade jail jazz joke jump junk keen keep kelp kept kick kind king kiss kite knee knit knob knot know lace lack lake lamb lamp land lane lark last late lawn lead leaf leak lean leap left lend lens levy lily limb lime line link lion list load loaf loan lock loft logo lone long look loop lord lose loss loud love luck lump lung lush mace main make male mall mane many mare mark mask mast mate math maze meal mean meat meet melt menu mere mesh mild mile milk mill mind mine mint mist moat mode mole monk mood moon moss most moth move much mule myth nail name navy near neat neck need nest news next nice node none noon norm nose note noun nova numb oath odds okay only onto open oral oval oven owl pace pack pact page pain pair pale palm park part pass past path peak pear peat peel pile pine pink pint pipe plan play plea plot plow plug plum poem poet pole poll pond pony pool poor pore port pose post pour pray prey prop pull pump pure push quit quiz race rack raft rail rain rake ramp rank rare rate read real reed reef reel rely rest rice rich ride ring riot ripe rise risk road roar robe rock rode role roll roof room root rope rose ruby ruin rule rush rust sail salt sand save scan seal seat seed seek self sell semi send sift sign silk silo sing sink site size skin skip slab slam slat sled slim slip slot slow slug snap snow soap sock soda sofa soft soil sole song sort soul soup sour span spin spot star stay stem step stir stop stow stub swan swap swim tail take tale talk tall tank tape tart task team tear teen tell tend tent term test text than that thaw them then thin this tide tidy tier tile till time tiny toad toll tomb tone tool toll torn tour town trap tray tree trek trim trip tube tune turf turn twin type unit urge used user vain vale vane vary vase vast veil vein vent verb very vest veto vial vibe view vine viny visa vise void volt vote wade wage wait wake walk wall wand want ward ware warm warn wart wash wasp wave wavy weak wear weed week weep well went were west wide wife wild will wind wine wing wink wipe wire wise wish wolf wood wool word wore work worm worn wrap yard yarn yawn year yell yoga yolk your zero zone zoom'.split(' ');
+function genPassphrase(words=5,sep='-'){const arr=new Uint32Array(words);crypto.getRandomValues(arr);const w=[...arr].map(x=>WL[x%WL.length]);const d=crypto.getRandomValues(new Uint32Array(1))[0]%100;const bits=Math.round(words*Math.log2(WL.length)+6.6);return{phrase:w.join(sep)+sep+d,bits}}
+function pwStrength(pw){if(!pw)return{bits:0,label:'—'};let set=0;if(/[a-z]/.test(pw))set+=26;if(/[A-Z]/.test(pw))set+=26;if(/\d/.test(pw))set+=10;if(/[^a-zA-Z0-9]/.test(pw))set+=33;
+  const uniq=new Set(pw).size;const eff=Math.min(pw.length,uniq+Math.floor(pw.length/3));const bits=Math.round(eff*Math.log2(set||1));
+  const label=bits<40?'WEAK':bits<60?'FAIR':bits<80?'STRONG':'VERY STRONG';return{bits,label}}
+
+/* ---------- subdomain takeover fingerprints ---------- */
+const TAKEOVER=[[/\.github\.io$/,'GitHub Pages'],[/\.herokudns\.com$|\.herokuapp\.com$/,'Heroku'],[/\.s3[.-].*amazonaws\.com$|\.s3\.amazonaws\.com$/,'AWS S3'],[/\.cloudfront\.net$/,'CloudFront'],[/\.azurewebsites\.net$|\.cloudapp\.net$|\.trafficmanager\.net$|\.blob\.core\.windows\.net$/,'Azure'],[/\.ghost\.io$/,'Ghost'],[/\.wordpress\.com$/,'WordPress'],[/\.pantheonsite\.io$/,'Pantheon'],[/\.fastly\.net$/,'Fastly'],[/\.netlify\.app$|\.netlify\.com$/,'Netlify'],[/\.readthedocs\.io$/,'Read the Docs'],[/\.surge\.sh$/,'Surge'],[/\.bitbucket\.io$/,'Bitbucket'],[/\.zendesk\.com$/,'Zendesk'],[/\.helpscoutdocs\.com$/,'Help Scout'],[/\.statuspage\.io$/,'Statuspage'],[/\.uservoice\.com$/,'UserVoice'],[/\.wpengine\.com$/,'WP Engine'],[/\.shopify\.com$/,'Shopify'],[/\.myshopify\.com$/,'Shopify'],[/\.webflow\.io$/,'Webflow'],[/\.vercel\.app$|\.now\.sh$/,'Vercel']];
+async function takeoverScan(subs,onStep){const out=[];let i=0;
+  for(const s of subs){i++;onStep&&onStep(i,subs.length);try{const c=await doh(s,'CNAME').catch(()=>[]);const tgt=(c[0]&&c[0].data||'').replace(/\.$/,'');
+    if(tgt){const fp=TAKEOVER.find(f=>f[0].test(tgt));if(fp){const a=await doh(s,'A').catch(()=>[]);out.push({sub:s,cname:tgt,service:fp[1],resolves:a.length>0,risk:a.length?'points to '+fp[1]+' (verify ownership)':'DANGLING → '+fp[1]+' (possible takeover)'})}}}catch(e){}}
+  return out}
+
+/* ---------- typosquat generator ---------- */
+function typoVariants(domain){const d=domain.toLowerCase();const dot=d.lastIndexOf('.');const name=d.slice(0,dot),tld=d.slice(dot+1);const set=new Set();
+  const alpha='abcdefghijklmnopqrstuvwxyz';
+  for(let i=0;i<name.length;i++){set.add(name.slice(0,i)+name.slice(i+1)+'.'+tld);
+    for(const c of alpha)if(c!==name[i])set.add(name.slice(0,i)+c+name.slice(i+1)+'.'+tld);
+    if(i<name.length-1)set.add(name.slice(0,i)+name[i+1]+name[i]+name.slice(i+2)+'.'+tld);
+    set.add(name.slice(0,i+1)+name[i]+name.slice(i+1)+'.'+tld)}
+  const homo={o:'0',l:'1',i:'1',e:'3',a:'4',s:'5',b:'8',g:'9'};for(const[a,b]of Object.entries(homo))if(name.includes(a))set.add(name.replace(a,b)+'.'+tld);
+  ['com','net','org','co','io','info','online','site','pk','app'].forEach(t=>{if(t!==tld)set.add(name+'.'+t)});
+  ['-','app','-app','login','secure','my','account','mail','portal'].forEach(p=>{set.add(name+p+'.'+tld);set.add(p+name+'.'+tld)});
+  set.delete(d);return[...set].filter(x=>/^[a-z0-9.-]+$/.test(x)).slice(0,120)}
+async function typoScan(domain,onStep){const vars=typoVariants(domain);const live=[];let i=0;
+  const chunk=8;for(let k=0;k<vars.length;k+=chunk){const batch=vars.slice(k,k+chunk);
+    await Promise.all(batch.map(async v=>{i++;try{const a=await doh(v,'A').catch(()=>[]);if(a.length)live.push({domain:v,ip:a[0].data})}catch(e){}}));onStep&&onStep(Math.min(i,vars.length),vars.length)}
+  return{checked:vars.length,live}}
+
+/* ---------- DNSSEC ---------- */
+async function dnssecCheck(d){try{const r=await fetchX(`https://cloudflare-dns.com/dns-query?name=${E(d)}&type=DNSKEY&do=1`,{headers:{accept:'application/dns-json'}},9000);const j=await r.json();
+  const keys=(j.Answer||[]).filter(a=>a.type===48).length;return{enabled:keys>0||!!j.AD,keys,ad:!!j.AD}}catch(e){return{error:errMsg(e)}}}
+
+/* ---------- ASN / geo ---------- */
+async function asnGeo(ip){const out={ip,errors:[]};
+  try{const r=await fetchX(`https://api.bgpview.io/ip/${E(ip)}`,{},10000);if(r.ok){const j=await r.json();const d=j.data||{};out.asn=(d.prefixes&&d.prefixes[0]&&d.prefixes[0].asn)||{};out.prefix=d.prefixes&&d.prefixes[0]&&d.prefixes[0].prefix;out.rir=d.rir_allocation&&d.rir_allocation.rir_name}else out.errors.push('bgpview HTTP '+r.status)}catch(e){out.errors.push('bgpview: '+errMsg(e))}
+  try{const r=await fetchX(`https://ipwho.is/${E(ip)}`,{},10000);if(r.ok){const j=await r.json();if(j.success!==false)out.geo={country:j.country,region:j.region,city:j.city,isp:j.connection&&j.connection.isp,org:j.connection&&j.connection.org,lat:j.latitude,lon:j.longitude}}}catch(e){out.errors.push('ipwho: '+errMsg(e))}
+  return out}
+
+/* ---------- metadata stripper ---------- */
+async function stripImage(file){const buf=await file.arrayBuffer();const img=await loadImg(URL.createObjectURL(new Blob([buf],{type:file.type})));
+  const c=document.createElement('canvas');c.width=img.naturalWidth;c.height=img.naturalHeight;c.getContext('2d').drawImage(img,0,0);
+  const type=/png/i.test(file.type)?'image/png':'image/jpeg';return new Promise(res=>c.toBlob(b=>res(b),type,0.95))}
+
+/* ---------- full text search ---------- */
+function searchAll(q){q=q.toLowerCase().trim();if(!q)return[];const hits=[];
+  S.cases.forEach(c=>{c.entities.forEach(e=>{const hay=[e.value,e.label,e.notes,(e.tags||[]).join(' '),e.source].join(' ').toLowerCase();if(hay.includes(q))hits.push({case:c,type:'entity',e})});
+    c.events.forEach(ev=>{if((ev.title+' '+ev.detail).toLowerCase().includes(q))hits.push({case:c,type:'event',ev})})});
+  return hits.slice(0,80)}
+
+/* ---------- IOC export ---------- */
+function exportIOCs(fmt){const c=cur();const map={email:'email-addr',domain:'domain-name',subdomain:'domain-name',host:'ipv4-addr',url:'url',phone:'phone',image:'file'};
+  const items=c.entities.filter(e=>map[e.type]).map(e=>({type:e.type,value:e.value,source:e.source,tags:(e.tags||[]).join('|')}));
+  if(fmt==='csv'){const rows=[['type','value','source','tags'],...items.map(i=>[i.type,i.value,i.source,i.tags])];return{data:rows.map(r=>r.map(x=>`"${String(x).replace(/"/g,'""')}"`).join(',')).join('\n'),name:'iocs.csv',mime:'text/csv'}}
+  if(fmt==='misp'){const attrs=items.map(i=>({type:({email:'email-src',domain:'domain',subdomain:'domain',host:'ip-dst',url:'url',phone:'phone-number'})[i.type]||'text',value:i.value,category:'Network activity'}));return{data:JSON.stringify({Event:{info:c.name,date:new Date().toISOString().slice(0,10),Attribute:attrs}},null,2),name:'misp-event.json',mime:'application/json'}}
+  if(fmt==='stix'){const now2=new Date().toISOString();const objs=items.map(i=>{const pat=({email:`[email-addr:value='${i.value}']`,domain:`[domain-name:value='${i.value}']`,subdomain:`[domain-name:value='${i.value}']`,host:`[ipv4-addr:value='${i.value}']`,url:`[url:value='${i.value}']`})[i.type];return pat?{type:'indicator',spec_version:'2.1',id:'indicator--'+uid()+'-'+uid(),created:now2,modified:now2,name:i.value,pattern:pat,pattern_type:'stix',valid_from:now2}:null}).filter(Boolean);
+    return{data:JSON.stringify({type:'bundle',id:'bundle--'+uid(),objects:objs},null,2),name:'stix-bundle.json',mime:'application/json'}}}
 /* ================= link-analysis canvas ================= */
 function GraphView(host){const c=cur();if(!c)return;
   host.innerHTML=`<div id="gwrap"><canvas id="gcv"></canvas>
@@ -457,14 +625,31 @@ function vRecon(host){const c=cur();host.innerHTML=`<div class="h1">Infrastructu
     if(/@/.test(v)){const e=addEntity('email',v,{source:'recon'});out.innerHTML='<div class="card"><span class="spin"></span> email footprint…</div>';const f=await emailFootprint(v).catch(()=>null);
       out.innerHTML=`<div class="card hot"><div class="h2" style="margin-top:0">EMAIL · ${esc(v)}</div><dl class="kv"><dt>Domain</dt><dd>${esc(f&&f.domain||'')}</dd><dt>Gravatar</dt><dd>${f&&f.gravatar?'<span class="red">present</span>':'none'}</dd></dl>${f&&f.gravatar?`<img class="thumb mt" src="${f.gravatarImg}" referrerpolicy="no-referrer">`:''}<div class="mt"><button class="btn sm" id="rc-pivot">+ Pivot domain to graph</button></div></div>`;
       $('#rc-pivot',out)&&($('#rc-pivot',out).onclick=()=>{if(f&&f.domain){addEntity('domain',f.domain,{from:e.id,rel:'mail',source:'email'});const c2=cur();delete c2.view._laid;toast('Added — see Graph')}});return}
-    if(/^(?:\d{1,3}\.){3}\d{1,3}$/.test(v)){const e=addEntity('host',v,{source:'recon'});out.innerHTML='<div class="card"><span class="spin"></span> network…</div>';const h=await hostIntel(v);
-      out.innerHTML=`<div class="card hot"><div class="h2" style="margin-top:0">HOST · ${esc(v)}</div>${h.net?`<dl class="kv"><dt>Org</dt><dd>${esc(h.net.org||h.net.name||'')}</dd><dt>Country</dt><dd>${esc(h.net.country||'')}</dd><dt>Type</dt><dd>${esc(h.net.type||'')}</dd><dt>Range</dt><dd>${esc(h.net.range||h.net.cidr||'')}</dd></dl>`:'<p class="small muted">No RDAP data.</p>'}${h.ptr&&h.ptr.length?`<p class="small mt">Reverse DNS: ${h.ptr.map(esc).join(', ')}</p>`:''}</div>`;if(h.net)e.data.net=h.net;save();return}
+    if(/^(?:\d{1,3}\.){3}\d{1,3}$/.test(v)){const e=addEntity('host',v,{source:'recon'});out.innerHTML='<div class="card"><span class="spin"></span> network + ASN + geo…</div>';
+      const[h,ag]=await Promise.all([hostIntel(v),asnGeo(v)]);const asn=ag.asn||{};const geo=ag.geo||{};
+      out.innerHTML=`<div class="card hot"><div class="h2" style="margin-top:0">HOST · ${esc(v)}</div>
+        <dl class="kv">${h.net?`<dt>Org</dt><dd>${esc(h.net.org||h.net.name||'')}</dd><dt>RIR</dt><dd>${esc(h.net.type||ag.rir||'')}</dd><dt>Range</dt><dd>${esc(ag.prefix||h.net.range||h.net.cidr||'')}</dd>`:''}
+        ${asn.asn?`<dt>ASN</dt><dd>AS${esc(asn.asn)} ${esc(asn.name||asn.description||'')}</dd>`:''}
+        ${geo.city||geo.country?`<dt>Location</dt><dd>${esc([geo.city,geo.region,geo.country].filter(Boolean).join(', '))}</dd>`:''}
+        ${geo.isp||geo.org?`<dt>ISP</dt><dd>${esc(geo.isp||geo.org)}</dd>`:''}
+        ${h.ptr&&h.ptr.length?`<dt>Reverse DNS</dt><dd>${h.ptr.map(esc).join('<br>')}</dd>`:''}</dl>
+        ${geo.lat?`<div class="mt"><button class="btn sm" id="rc-geomap">Open on map</button></div>`:''}</div>`;
+      e.data.net=h.net;e.data.asn=asn;e.data.geo=geo;save();
+      $('#rc-geomap',out)&&($('#rc-geomap',out).onclick=()=>openURL(`https://www.openstreetmap.org/?mlat=${geo.lat}&mlon=${geo.lon}#map=10/${geo.lat}/${geo.lon}`));return}
     const dom=norm('domain',v);const e=addEntity('domain',dom,{source:'recon'});const c2=cur();delete c2.view._laid;
     out.innerHTML='<div class="card"><span class="spin" id="rcs"></span> <span id="rcmsg">resolving…</span></div>';
     const d=await domainIntel(dom,k=>{const m=$('#rcmsg',out);if(m)m.textContent='querying '+k.toUpperCase()}).catch(er=>({error:errMsg(er)}));
     if(d.error){out.innerHTML=`<div class="card err">Error: ${esc(d.error)}</div>`;return}
     e.data=Object.assign(e.data||{},{posture:d.postureLabel,postureScore:d.postureScore,mail:d.mailProvider,dnsHost:d.dnsHost,full:d});(d.a||[]).forEach(ip=>addEntity('host',ip,{from:e.id,rel:'A',source:'DNS'}));d.saas.forEach(s=>addEntity('finding',s+' (DNS-verified)',{from:e.id,source:'TXT',tags:['saas']}));if(d.rdap&&d.rdap.created)addEvent(d.rdap.created,'Registered: '+dom,d.rdap.registrar||'','DNS',e.id);
-    out.innerHTML=reconCard(dom,d);$('#rc-subs',out)&&($('#rc-subs',out).onclick=async b=>{b.target.disabled=true;b.target.textContent='querying crt.sh…';const r=await certSubs(dom);let n=0;r.subs.slice(0,120).forEach(s=>{if(s!==dom&&addEntity('subdomain',s,{from:e.id,rel:'sub',source:'crt.sh'}))n++});e.data.subCount=r.subs.length;const c3=cur();delete c3.view._laid;save();b.target.textContent=`${r.subs.length} found · ${n} new → Graph`;renderSubList(out,r.subs)})};
+    out.innerHTML=reconCard(dom,d);
+    let foundSubs=[];
+    $('#rc-subs',out)&&($('#rc-subs',out).onclick=async b=>{b.target.disabled=true;b.target.textContent='querying crt.sh…';const r=await certSubs(dom);let n=0;r.subs.slice(0,120).forEach(s=>{if(s!==dom&&addEntity('subdomain',s,{from:e.id,rel:'sub',source:'crt.sh'}))n++});e.data.subCount=r.subs.length;foundSubs=r.subs.filter(s=>s!==dom);const c3=cur();delete c3.view._laid;save();b.target.disabled=false;b.target.textContent=`${r.subs.length} found · ${n} new · scan takeover`;b.target.onclick=()=>takeoverUI(out,foundSubs);renderSubList(out,r.subs)});
+    $('#rc-dnssec',out)&&($('#rc-dnssec',out).onclick=async b=>{b.target.disabled=true;b.target.textContent='checking…';const r=await dnssecCheck(dom);b.target.disabled=false;b.target.textContent='DNSSEC';$('#rc-extra',out).innerHTML=`<div class="card mt"><b>DNSSEC</b> — ${r.error?'<span class="amb">'+esc(r.error)+'</span>':(r.enabled?'<span style="color:#7CFC9A">enabled</span> ('+r.keys+' DNSKEY'+(r.ad?', validated':'')+')':'<span class="amb">not enabled — DNS answers can be spoofed</span>')}</div>`});
+    $('#rc-typo',out)&&($('#rc-typo',out).onclick=async b=>{b.target.disabled=true;const ex=$('#rc-extra',out);ex.innerHTML='<div class="card mt"><span class="spin"></span> <span id="typm">generating lookalikes…</span></div>';const r=await typoScan(dom,(i,t)=>{const m=$('#typm',out);if(m)m.textContent=`resolving ${i}/${t}`});b.target.disabled=false;
+      ex.innerHTML=`<div class="card mt"><b>Typosquat scan</b> — ${r.checked} lookalikes checked, <span class="red">${r.live.length} resolve</span>${r.live.length?':<div class="mono tiny mono-break mt">'+r.live.map(x=>esc(x.domain)+' → '+esc(x.ip)).join('<br>')+'</div><button class="btn xs mt" id="typadd">+ Add live ones to graph</button>':' (none active)'}</div>`;
+      $('#typadd',ex)&&($('#typadd',ex).onclick=()=>{r.live.forEach(x=>addEntity('domain',x.domain,{from:e.id,rel:'typosquat',source:'typoscan',tags:['typosquat']}));const c4=cur();delete c4.view._laid;toast(r.live.length+' added')})})};
+    function takeoverUI(out,subs){const ex=$('#rc-extra',out);if(!subs.length){ex.innerHTML='<div class="card mt tiny muted">Run subdomains first.</div>';return}ex.innerHTML='<div class="card mt"><span class="spin"></span> <span id="tkm">scanning CNAMEs…</span></div>';
+      takeoverScan(subs.slice(0,80),(i,t)=>{const m=$('#tkm',out);if(m)m.textContent=`checking ${i}/${t}`}).then(res=>{ex.innerHTML=`<div class="card mt"><b>Takeover scan</b> — ${res.length?res.length+' service CNAME(s) found':'no claimable services found'}${res.map(r=>`<div class="mit mt"><b class="${r.resolves?'amb':'red'}">${r.resolves?'▲':'●'}</b><span>${esc(r.sub)} → ${esc(r.service)}<br><span class="tiny ${r.resolves?'muted':'red'}">${esc(r.risk)}</span></span></div>`).join('')}</div>`})};
   $('#rc-go',host).onclick=run;$('#rc-in',host).addEventListener('keydown',e=>{if(e.key==='Enter')run()});
   $('#bp-go',host).onclick=async()=>{const pw=$('#bp-in',host).value;if(!pw)return;const o=$('#bp-out',host);o.innerHTML='<span class="spin"></span> checking…';try{const n=await pwnedPassword(pw);o.innerHTML=n?`<span class="red">⚠ Seen ${n.toLocaleString()} times in breaches — do not use this password.</span>`:'<span style="color:#7CFC9A">✓ Not found in known breach corpora.</span>'}catch(e){o.innerHTML='<span class="amb">'+esc(errMsg(e))+'</span>'}}}
 function reconCard(dom,d){const sc=['#7CFC9A','#9cff57','#ffd23f','#ffb020','#ffb020','#ff2233'][d.postureScore];
@@ -477,18 +662,23 @@ function reconCard(dom,d){const sc=['#7CFC9A','#9cff57','#ffd23f','#ffb020','#ff
    ${d.a&&d.a.length?`<dt>A</dt><dd>${d.a.map(esc).join(', ')}</dd>`:''}${d.mx&&d.mx.length?`<dt>MX</dt><dd>${d.mx.map(esc).join('<br>')}</dd>`:''}</dl>
    ${d.saas.length?`<p class="small mt">SaaS in use: ${d.saas.map(s=>`<span class="tag">${esc(s)}</span>`).join(' ')}</p>`:''}
    ${d.postureWhy.length?`<details class="mt"><summary>Spoofing posture — ${d.postureWhy.length} issue(s)</summary><ul class="small" style="margin:6px 0;padding-left:18px">${d.postureWhy.map(w=>`<li class="amb">${esc(w)}</li>`).join('')}${d.postureGood.map(w=>`<li style="color:#7CFC9A">${esc(w)}</li>`).join('')}</ul></details>`:''}
-   <div class="mt"><button class="btn sm" id="rc-subs">▸ Enumerate subdomains (crt.sh)</button></div><div id="rc-sublist"></div>
+   <div class="row wrap mt"><button class="btn sm" id="rc-subs">▸ Subdomains (crt.sh)</button><button class="btn sm" id="rc-dnssec">DNSSEC</button><button class="btn sm" id="rc-typo">Typosquats</button></div>
+   <div id="rc-sublist"></div><div id="rc-extra"></div>
    ${d.errors.length?`<details class="mt"><summary>${d.errors.length} lookup note(s)</summary><p class="tiny muted">${d.errors.map(esc).join('<br>')}</p></details>`:''}</div>`}
 function renderSubList(out,subs){const el=$('#rc-sublist',out);if(!el)return;el.innerHTML=`<div class="mt tiny muted">${subs.length} unique names (added up to 120 to graph):</div><div class="mono-break tiny" style="max-height:200px;overflow:auto;margin-top:4px">${subs.slice(0,400).map(esc).join('<br>')}</div>`}
 
 /* ---------- Forensics ---------- */
 function vForensic(host){const c=cur();const imgs=ents('image');
-  host.innerHTML=`<div class="h1">Image Forensics</div>
-   <div class="card hot"><div class="corner"></div><label class="lb">Load image (stays on device)</label>
-    <input type="file" accept="image/*" id="fx-file" class="in"><p class="tiny muted mt">EXIF + GPS, device, timestamps, edit history, error-level analysis and a perceptual hash for spotting reused copies. HEIC must be converted to JPEG first.</p></div>
+  host.innerHTML=`<div class="h1">File Forensics</div>
+   <div class="card hot"><div class="corner"></div><label class="lb">Load file (stays on device)</label>
+    <input type="file" accept="image/*,.pdf,.docx,.xlsx,.pptx,application/pdf" id="fx-file" class="in"><p class="tiny muted mt">Images: EXIF, GPS, device, edit history, ELA, perceptual hash. PDF & Office: author, software, dates, revisions. Any file: hashes + strings. HEIC must be JPEG first.</p></div>
    <div id="fx-out"></div>
    ${imgs.length?`<div class="h2">Saved images (${imgs.length})</div><div class="gallery" id="fx-gal">${imgs.map(e=>`<img src="${e.data&&e.data.thumb||''}" data-id="${e.id}" title="${esc(e.value)}">`).join('')}</div>`:''}`;
-  $('#fx-file',host).onchange=e=>{const f=e.target.files[0];if(f)analyzeImage(f,host)};
+  $('#fx-file',host).onchange=e=>{const f=e.target.files[0];if(!f)return;const n=f.name.toLowerCase();
+    if(/^image\//.test(f.type)||/\.(jpe?g|png|webp|gif|tiff?|bmp)$/.test(n))analyzeImage(f,host);
+    else if(/\.pdf$/.test(n)||f.type==='application/pdf')analyzeDoc(f,host,'pdf');
+    else if(/\.(docx|xlsx|pptx|dotx)$/.test(n))analyzeDoc(f,host,'office');
+    else analyzeDoc(f,host,'raw')};
   $('#fx-gal',host)&&$$('#fx-gal img',host).forEach(im=>im.onclick=async()=>{const e=c.entities.find(x=>x.id===im.dataset.id);if(e&&e.data.fileId){const buf=await RX.getFile(e.data.fileId);if(buf){const blob=new Blob([buf]);analyzeImage(new File([blob],e.value,{type:'image/*'}),host,e)}}})}
 async function analyzeImage(file,host,existing){const out=$('#fx-out',host);out.innerHTML='<div class="card"><span class="spin"></span> reading…</div>';
   try{const buf=await file.arrayBuffer();const meta=parseImageMeta(buf);const url=URL.createObjectURL(new Blob([buf],{type:file.type||'image/jpeg'}));
@@ -521,6 +711,30 @@ async function analyzeImage(file,host,existing){const out=$('#fx-out',host);out.
       const c3=cur();delete c3.view._laid;toast('Saved to case');render()};
     $('#fx-save',out)&&($('#fx-save',out).onclick=saveImg);$('#fx-place',out)&&($('#fx-place',out).onclick=saveImg);
   }catch(e){out.innerHTML=`<div class="card err">Error: ${esc(e.message)}</div>`}}
+async function analyzeDoc(file,host,kind){const out=$('#fx-out',host);out.innerHTML='<div class="card"><span class="spin"></span> parsing…</div>';
+  try{const buf=await file.arrayBuffer();const h=await hashFile(buf);const kv=[['File',file.name],['Size',file.size.toLocaleString()+' bytes']];
+    let title='Document',findings=[];
+    if(kind==='pdf'){const m=pdfMeta(buf);title='PDF';kv.push(['PDF version',m.version],['Pages',m.pages]);
+      ['Title','Author','Subject','Keywords','Creator','Producer','CreationDate','ModDate'].forEach(k=>{if(m[k])kv.push([k,m[k]])});
+      if(m.xmp)for(const k in m.xmp)kv.push(['XMP:'+k,m.xmp[k]]);
+      if(m.encrypted)findings.push(['a','Encrypted']);if(m.hasJS)findings.push(['r','Contains JavaScript / auto-action — treat with caution']);if(m.hasForm)findings.push(['w','Has form fields']);if(m.hasEmbedded)findings.push(['a','Has embedded files']);
+      if(m.Author)addEntity('finding',`PDF author: ${m.Author}`,{source:'doc forensics',tags:['pdf']});}
+    else if(kind==='office'){const m=await officeMeta(buf);title=m.kind;
+      [['Creator',m.creator],['Last modified by',m.lastModifiedBy],['Created',m.created],['Modified',m.modified],['Revision',m.revision],['Title',m.title],['Subject',m.subject],['Keywords',m.keywords],['Application',m.application],['App version',m.appVersion],['Company',m.company],['Manager',m.manager],['Template',m.template],['Edit time (min)',m.totalTime],['Pages/Slides',m.pages],['Words',m.words]].forEach(([k,v])=>{if(v)kv.push([k,v])});
+      (m.custom||[]).forEach(cp=>kv.push(['Custom',cp]));
+      if(m.creator)addEntity('finding',`Doc creator: ${m.creator}`,{source:'doc forensics',tags:['office']});
+      if(m.lastModifiedBy&&m.lastModifiedBy!==m.creator)findings.push(['a',`Last edited by a different person: ${m.lastModifiedBy}`]);
+      if(m.company)findings.push(['w','Company metadata: '+m.company]);}
+    else{title='Raw file';}
+    const strs=extractStrings(buf,6,120);
+    out.innerHTML=`<div class="card hot"><div class="h2" style="margin-top:0">${esc(title)} · ${esc(file.name)}</div>
+      ${findings.length?findings.map(([k,s])=>`<div class="mit"><b class="${k==='r'?'red':k==='a'?'amb':'muted'}">${k==='r'?'●':k==='a'?'▲':'○'}</b><span>${esc(s)}</span></div>`).join(''):''}
+      <dl class="kv mt">${kv.filter(x=>x[1]!=null&&x[1]!=='').map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(String(v).slice(0,200))}</dd>`).join('')}</dl>
+      <div class="h2">Hashes</div><p class="mono tiny mono-break">MD5 ${h.md5}<br>SHA1 ${h.sha1}<br>SHA256 ${h.sha256}</p>
+      <details class="mt"><summary>Strings (${strs.length})</summary><div class="mono tiny mono-break" style="max-height:220px;overflow:auto;margin-top:6px">${strs.map(esc).join('<br>')}</div></details>
+      <div class="mt"><button class="btn sm" id="fx-iocs">Extract IOCs from strings</button></div><div id="fx-ioc-out"></div></div>`;
+    $('#fx-iocs',out).onclick=()=>{const io=extractIOCs(strs.join('\n'));const g=Object.entries(io).filter(([k,v])=>v.length);$('#fx-ioc-out',out).innerHTML=g.length?g.map(([k,v])=>`<div class="mt tiny"><span class="tag">${k} ${v.length}</span> ${v.slice(0,20).map(esc).join(', ')}</div>`).join(''):'<p class="tiny muted mt">No indicators in strings.</p>'};
+  }catch(e){out.innerHTML=`<div class="card err">Error: ${esc(e.message)}</div>`}}
 function dupNote(dh){const c=cur();const m=ents('image').map(e=>({e,d:hamming(dh,e.data&&e.data.dhash)})).filter(x=>x.d<=10&&x.e.data).sort((a,b)=>a.d-b.d);
   if(!m.length)return'<p class="tiny muted">No near-duplicate among saved images.</p>';return`<p class="small red mt">⚠ Looks like saved image(s):</p>${m.slice(0,4).map(x=>`<p class="tiny">${esc(x.e.value)} — distance ${x.d} ${x.d<=4?'(near-identical)':'(similar)'}</p>`).join('')}`}
 function matchList(ex,dh){return dupNote(dh)}
@@ -551,11 +765,18 @@ function vTimeline(host){const c=cur();const ev=[...c.events].sort((a,b)=>String
 /* ---------- More / report / settings ---------- */
 function vMore(host){const c=cur();host.innerHTML=`<div class="h1">Case & Tools</div>
   <div class="card"><div class="row between"><div><b class="wht">${esc(c.name)}</b><div class="tiny muted">created ${esc(fmtD(c.created))}</div></div><button class="btn xs" id="m-rename">RENAME</button></div></div>
-  <div class="grid2">
+  <div class="tools">
     <div class="tool" id="m-report"><i>▦</i><b>Report (PDF)</b><span>Full dossier → print to PDF</span></div>
-    <div class="tool" id="m-extract"><i>⛃</i><b>IOC Extractor</b><span>Pull indicators from pasted text</span></div>
+    <div class="tool" id="m-email"><i>✉</i><b>Email Headers</b><span>Hops · origin IP · spoof flags</span></div>
+    <div class="tool" id="m-extract"><i>⛃</i><b>IOC Extractor</b><span>Pull indicators from text</span></div>
+    <div class="tool" id="m-hash"><i>#</i><b>Hash Toolkit</b><span>MD5 · SHA1 · SHA256</span></div>
+    <div class="tool" id="m-decode"><i>⟷</i><b>Decoder Bench</b><span>Base64 · hex · JWT · time</span></div>
     <div class="tool" id="m-phone"><i>☏</i><b>Phone Analyzer</b><span>Country · carrier · format</span></div>
-    <div class="tool" id="m-export"><i>⤓</i><b>Backup / Export</b><span>Encrypted vault export</span></div>
+    <div class="tool" id="m-strip"><i>⌫</i><b>Metadata Stripper</b><span>Clean your own photos</span></div>
+    <div class="tool" id="m-pass"><i>⚿</i><b>Passphrase Gen</b><span>Strong keys · strength meter</span></div>
+    <div class="tool" id="m-search"><i>⌕</i><b>Search All Cases</b><span>Find any entity fast</span></div>
+    <div class="tool" id="m-iocexp"><i>⇪</i><b>Export IOCs</b><span>CSV · MISP · STIX</span></div>
+    <div class="tool" id="m-export"><i>⤓</i><b>Backup / Vault</b><span>Encrypted export</span></div>
     <div class="tool" id="m-cases"><i>▤</i><b>Switch case</b><span>${S.cases.length} case(s)</span></div>
     <div class="tool" id="m-set"><i>⚙</i><b>Settings</b><span>Lock · wipe · engine</span></div>
   </div>
@@ -568,7 +789,46 @@ function vMore(host){const c=cur();host.innerHTML=`<div class="h1">Case & Tools<
   $('#m-extract',host).onclick=()=>extractPanel(P);
   $('#m-export',host).onclick=()=>exportPanel(P);
   $('#m-cases',host).onclick=()=>casesPanel(P);
-  $('#m-set',host).onclick=()=>settingsPanel(P);}
+  $('#m-set',host).onclick=()=>settingsPanel(P);
+  $('#m-email',host).onclick=()=>emailPanel(P);
+  $('#m-hash',host).onclick=()=>hashPanel(P);
+  $('#m-decode',host).onclick=()=>decodePanel(P);
+  $('#m-strip',host).onclick=()=>stripPanel(P);
+  $('#m-pass',host).onclick=()=>passPanel(P);
+  $('#m-search',host).onclick=()=>searchPanel(P);
+  $('#m-iocexp',host).onclick=()=>iocExportPanel(P);
+  P.scrollIntoView&&setTimeout(()=>{},0);}
+function scrollP(P){setTimeout(()=>{P.scrollIntoView({behavior:'smooth',block:'start'})},60)}
+function emailPanel(P){P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">Email Header Analyzer</div><textarea class="in" id="em-in" placeholder="Paste the full raw email headers (or the whole .eml). In most apps: Show original / View source."></textarea><div class="row mt"><button class="btn pri" id="em-go">ANALYZE</button></div><div id="em-out" class="mt"></div></div>`;scrollP(P);
+  $('#em-go',P).onclick=()=>{const r=analyzeEmailHeaders($('#em-in',P).value);const o=$('#em-out',P);
+    o.innerHTML=`${r.flags.map(([k,s])=>`<div class="mit"><b class="${k==='r'?'red':k==='a'?'amb':'muted'}">${k==='r'?'●':k==='a'?'▲':'○'}</b><span>${esc(s)}</span></div>`).join('')}
+    <dl class="kv mt"><dt>From</dt><dd>${esc(r.from)}</dd>${r.returnPath?`<dt>Return-Path</dt><dd>${esc(r.returnPath)}</dd>`:''}${r.replyTo?`<dt>Reply-To</dt><dd>${esc(r.replyTo)}</dd>`:''}<dt>Subject</dt><dd>${esc(r.subject)}</dd><dt>Date</dt><dd>${esc(r.date)}</dd>${r.originIP?`<dt>Origin IP</dt><dd>${esc(r.originIP)}</dd>`:''}${r.mailer?`<dt>Mailer</dt><dd>${esc(r.mailer)}</dd>`:''}<dt>Auth</dt><dd>SPF ${esc(r.spf||'—')} · DKIM ${esc(r.dkim||'—')} · DMARC ${esc(r.dmarc||'—')}</dd></dl>
+    ${r.hops.length?`<details class="mt"><summary>Relay chain (${r.hopCount} hops)</summary>${r.hops.map((h,i)=>`<div class="tiny mt">${i+1}. ${esc(h.from||'?')} → ${esc(h.by||'?')} ${h.ip?'<span class="red">['+esc(h.ip)+']</span>':''}<br><span class="muted">${esc(h.date)}</span></div>`).join('')}</details>`:''}
+    ${r.originIP?`<button class="btn sm mt" id="em-ip">+ Add origin IP to case</button>`:''}`;
+    $('#em-ip',o)&&($('#em-ip',o).onclick=()=>{addEntity('host',r.originIP,{source:'email header'});if(r.fromDom)addEntity('domain',r.fromDom,{source:'email'});const c=cur();delete c.view._laid;toast('Added')})}}
+function hashPanel(P){P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">Hash Toolkit</div><label class="lb">Hash a file</label><input type="file" id="hs-f" class="in"><label class="lb">or hash text</label><input class="in" id="hs-t" placeholder="type or paste text"><div class="row mt"><button class="btn" id="hs-tg">HASH TEXT</button></div><div id="hs-out" class="mt tiny muted">MD5, SHA-1, SHA-256 computed on-device.</div></div>`;scrollP(P);
+  const show=h=>{$('#hs-out',P).innerHTML=`<p class="mono tiny mono-break">MD5&nbsp;&nbsp;&nbsp;&nbsp;${h.md5}<br>SHA1&nbsp;&nbsp;&nbsp;${h.sha1}<br>SHA256&nbsp;${h.sha256}${h.size!=null?'<br><span class="muted">'+h.size.toLocaleString()+' bytes</span>':''}</p>`};
+  $('#hs-f',P).onchange=async e=>{const f=e.target.files[0];if(!f)return;$('#hs-out',P).innerHTML='<span class="spin"></span>';show(await hashFile(await f.arrayBuffer()))};
+  $('#hs-tg',P).onclick=async()=>{const t=$('#hs-t',P).value;if(!t)return;show(await hashFile(enc.encode(t)))}}
+function decodePanel(P){const ops=[['b64d','Base64 decode'],['b64e','Base64 encode'],['urld','URL decode'],['urle','URL encode'],['hexd','Hex → text'],['hexe','Text → hex'],['rot13','ROT13'],['jwt','JWT decode'],['ts','Unix time → date']];
+  P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">Decoder Bench</div><textarea class="in" id="dc-in" placeholder="paste input"></textarea><label class="lb">Operation</label><select class="in" id="dc-op">${ops.map(o=>`<option value="${o[0]}">${o[1]}</option>`).join('')}</select><div class="row mt"><button class="btn pri" id="dc-go">RUN</button><button class="btn" id="dc-cp">COPY OUT</button></div><pre class="mono tiny mono-break mt" id="dc-out" style="white-space:pre-wrap;background:#000;border:1px solid var(--line2);border-radius:3px;padding:8px;min-height:40px"></pre></div>`;scrollP(P);
+  const run=()=>{$('#dc-out',P).textContent=tryDecode($('#dc-op',P).value,$('#dc-in',P).value)};
+  $('#dc-go',P).onclick=run;$('#dc-op',P).onchange=run;$('#dc-cp',P).onclick=()=>copy($('#dc-out',P).textContent)}
+function stripPanel(P){P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">Metadata Stripper</div><p class="small muted">Removes EXIF, GPS and all metadata from your own photo by re-encoding it. Downloads a clean copy. The original is untouched.</p><input type="file" accept="image/*" id="sp-f" class="in mt"><div id="sp-out" class="mt"></div></div>`;scrollP(P);
+  $('#sp-f',P).onchange=async e=>{const f=e.target.files[0];if(!f)return;const o=$('#sp-out',P);o.innerHTML='<span class="spin"></span> stripping…';try{const before=parseImageMeta(await f.arrayBuffer());const blob=await stripImage(f);const had=Object.keys(before.tags).length+(before.gps?1:0);
+    o.innerHTML=`<p class="small">${had?'<span class="red">Removed metadata'+(before.gps?' incl. GPS':'')+'.</span>':'No metadata was present.'} Clean copy ready.</p><button class="btn pri mt" id="sp-dl">DOWNLOAD CLEAN COPY</button>`;
+    $('#sp-dl',o).onclick=()=>download('clean_'+f.name.replace(/\.[^.]+$/,'')+(/.png$/i.test(f.name)?'.png':'.jpg'),blob)}catch(err){o.innerHTML='<span class="amb">'+esc(err.message)+'</span>'}}}
+function passPanel(P){P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">Passphrase Generator</div><label class="lb">Words: <span id="pp-n">5</span></label><input type="range" id="pp-r" min="3" max="8" value="5" style="width:100%;accent-color:var(--red)"><div class="row mt"><button class="btn pri" id="pp-go">GENERATE</button><button class="btn" id="pp-cp">COPY</button></div><p class="mono mt" id="pp-out" style="word-break:break-all;color:#fff"></p>
+  <div class="h2">Strength meter</div><input class="in" id="pp-test" placeholder="type a password to rate it"><div id="pp-str" class="mt tiny muted">—</div></div>`;scrollP(P);
+  const gen=()=>{const r=genPassphrase(+$('#pp-r',P).value);$('#pp-out',P).textContent=r.phrase;$('#pp-out',P).dataset.v=r.phrase;$('#pp-str',P).innerHTML=`≈ ${r.bits} bits entropy`};
+  $('#pp-r',P).oninput=e=>$('#pp-n',P).textContent=e.target.value;$('#pp-go',P).onclick=gen;$('#pp-cp',P).onclick=()=>copy($('#pp-out',P).dataset.v||'');
+  $('#pp-test',P).oninput=e=>{const s=pwStrength(e.target.value);const col=s.bits<40?'#ff2233':s.bits<60?'#ffb020':'#7CFC9A';$('#pp-str',P).innerHTML=`<span style="color:${col}">${s.label}</span> — ≈ ${s.bits} bits`};gen()}
+function searchPanel(P){P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">Search All Cases</div><input class="in" id="sr-in" placeholder="domain, email, name, tag…" autocomplete="off"><div id="sr-out" class="mt"></div></div>`;scrollP(P);
+  $('#sr-in',P).oninput=e=>{const hits=searchAll(e.target.value);const o=$('#sr-out',P);if(!e.target.value.trim()){o.innerHTML='';return}
+    o.innerHTML=hits.length?hits.map(h=>`<div class="ent" data-cid="${h.case.id}"><span class="dot" style="color:${h.type==='entity'?TYPES[h.e.type].c:'#ff8a3c'}"></span><div class="v">${esc(h.type==='entity'?h.e.value:h.ev.title)}<div class="s">${esc(h.case.name)} · ${h.type==='entity'?TYPES[h.e.type].l:'event'}</div></div></div>`).join(''):'<p class="small muted">No matches.</p>';
+    $$('[data-cid]',o).forEach(el=>el.onclick=()=>{S.active=el.dataset.cid;save();nav('graph')})}}
+function iocExportPanel(P){P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">Export IOCs</div><p class="small muted">Export this case's indicators (emails, domains, IPs, URLs) for other tools.</p><div class="row wrap mt"><button class="btn" data-f="csv">CSV</button><button class="btn" data-f="misp">MISP JSON</button><button class="btn" data-f="stix">STIX 2.1</button></div></div>`;scrollP(P);
+  $$('[data-f]',P).forEach(b=>b.onclick=()=>{const r=exportIOCs(b.dataset.f);if(!r){toast('Nothing to export','bad');return}download(cur().name.replace(/\W+/g,'_')+'_'+r.name,r.data,r.mime);toast('Exported '+r.name)})}
 function phonePanel(P){P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">Phone Analyzer</div><div class="row"><input class="in grow" id="ph-in" placeholder="03XX XXXXXXX or +CC..." inputmode="tel"><button class="btn pri" id="ph-go">PARSE</button></div><div id="ph-out" class="mt"></div></div>`;
   const run=()=>{const r=parsePhone($('#ph-in',P).value,S.settings.defaultCC);const o=$('#ph-out',P);if(!r){o.innerHTML='';return}
     o.innerHTML=`<dl class="kv"><dt>Valid</dt><dd>${r.valid?'<span style="color:#7CFC9A">yes</span>':'<span class="red">no'+(r.reason?' — '+esc(r.reason):'')+'</span>'}</dd><dt>Country</dt><dd>${esc(r.country)} (+${r.cc})</dd><dt>Type</dt><dd>${esc(r.type)}</dd>${r.carrier?`<dt>Carrier</dt><dd>${esc(r.carrier)}</dd>`:''}${r.region?`<dt>Region</dt><dd>${esc(r.region)}</dd>`:''}<dt>E.164</dt><dd>${esc(r.e164)}</dd><dt>National</dt><dd>${esc(r.national||'')}</dd></dl>

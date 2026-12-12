@@ -78,14 +78,31 @@ function vRecon(host){const c=cur();host.innerHTML=`<div class="h1">Infrastructu
     if(/@/.test(v)){const e=addEntity('email',v,{source:'recon'});out.innerHTML='<div class="card"><span class="spin"></span> email footprint…</div>';const f=await emailFootprint(v).catch(()=>null);
       out.innerHTML=`<div class="card hot"><div class="h2" style="margin-top:0">EMAIL · ${esc(v)}</div><dl class="kv"><dt>Domain</dt><dd>${esc(f&&f.domain||'')}</dd><dt>Gravatar</dt><dd>${f&&f.gravatar?'<span class="red">present</span>':'none'}</dd></dl>${f&&f.gravatar?`<img class="thumb mt" src="${f.gravatarImg}" referrerpolicy="no-referrer">`:''}<div class="mt"><button class="btn sm" id="rc-pivot">+ Pivot domain to graph</button></div></div>`;
       $('#rc-pivot',out)&&($('#rc-pivot',out).onclick=()=>{if(f&&f.domain){addEntity('domain',f.domain,{from:e.id,rel:'mail',source:'email'});const c2=cur();delete c2.view._laid;toast('Added — see Graph')}});return}
-    if(/^(?:\d{1,3}\.){3}\d{1,3}$/.test(v)){const e=addEntity('host',v,{source:'recon'});out.innerHTML='<div class="card"><span class="spin"></span> network…</div>';const h=await hostIntel(v);
-      out.innerHTML=`<div class="card hot"><div class="h2" style="margin-top:0">HOST · ${esc(v)}</div>${h.net?`<dl class="kv"><dt>Org</dt><dd>${esc(h.net.org||h.net.name||'')}</dd><dt>Country</dt><dd>${esc(h.net.country||'')}</dd><dt>Type</dt><dd>${esc(h.net.type||'')}</dd><dt>Range</dt><dd>${esc(h.net.range||h.net.cidr||'')}</dd></dl>`:'<p class="small muted">No RDAP data.</p>'}${h.ptr&&h.ptr.length?`<p class="small mt">Reverse DNS: ${h.ptr.map(esc).join(', ')}</p>`:''}</div>`;if(h.net)e.data.net=h.net;save();return}
+    if(/^(?:\d{1,3}\.){3}\d{1,3}$/.test(v)){const e=addEntity('host',v,{source:'recon'});out.innerHTML='<div class="card"><span class="spin"></span> network + ASN + geo…</div>';
+      const[h,ag]=await Promise.all([hostIntel(v),asnGeo(v)]);const asn=ag.asn||{};const geo=ag.geo||{};
+      out.innerHTML=`<div class="card hot"><div class="h2" style="margin-top:0">HOST · ${esc(v)}</div>
+        <dl class="kv">${h.net?`<dt>Org</dt><dd>${esc(h.net.org||h.net.name||'')}</dd><dt>RIR</dt><dd>${esc(h.net.type||ag.rir||'')}</dd><dt>Range</dt><dd>${esc(ag.prefix||h.net.range||h.net.cidr||'')}</dd>`:''}
+        ${asn.asn?`<dt>ASN</dt><dd>AS${esc(asn.asn)} ${esc(asn.name||asn.description||'')}</dd>`:''}
+        ${geo.city||geo.country?`<dt>Location</dt><dd>${esc([geo.city,geo.region,geo.country].filter(Boolean).join(', '))}</dd>`:''}
+        ${geo.isp||geo.org?`<dt>ISP</dt><dd>${esc(geo.isp||geo.org)}</dd>`:''}
+        ${h.ptr&&h.ptr.length?`<dt>Reverse DNS</dt><dd>${h.ptr.map(esc).join('<br>')}</dd>`:''}</dl>
+        ${geo.lat?`<div class="mt"><button class="btn sm" id="rc-geomap">Open on map</button></div>`:''}</div>`;
+      e.data.net=h.net;e.data.asn=asn;e.data.geo=geo;save();
+      $('#rc-geomap',out)&&($('#rc-geomap',out).onclick=()=>openURL(`https://www.openstreetmap.org/?mlat=${geo.lat}&mlon=${geo.lon}#map=10/${geo.lat}/${geo.lon}`));return}
     const dom=norm('domain',v);const e=addEntity('domain',dom,{source:'recon'});const c2=cur();delete c2.view._laid;
     out.innerHTML='<div class="card"><span class="spin" id="rcs"></span> <span id="rcmsg">resolving…</span></div>';
     const d=await domainIntel(dom,k=>{const m=$('#rcmsg',out);if(m)m.textContent='querying '+k.toUpperCase()}).catch(er=>({error:errMsg(er)}));
     if(d.error){out.innerHTML=`<div class="card err">Error: ${esc(d.error)}</div>`;return}
     e.data=Object.assign(e.data||{},{posture:d.postureLabel,postureScore:d.postureScore,mail:d.mailProvider,dnsHost:d.dnsHost,full:d});(d.a||[]).forEach(ip=>addEntity('host',ip,{from:e.id,rel:'A',source:'DNS'}));d.saas.forEach(s=>addEntity('finding',s+' (DNS-verified)',{from:e.id,source:'TXT',tags:['saas']}));if(d.rdap&&d.rdap.created)addEvent(d.rdap.created,'Registered: '+dom,d.rdap.registrar||'','DNS',e.id);
-    out.innerHTML=reconCard(dom,d);$('#rc-subs',out)&&($('#rc-subs',out).onclick=async b=>{b.target.disabled=true;b.target.textContent='querying crt.sh…';const r=await certSubs(dom);let n=0;r.subs.slice(0,120).forEach(s=>{if(s!==dom&&addEntity('subdomain',s,{from:e.id,rel:'sub',source:'crt.sh'}))n++});e.data.subCount=r.subs.length;const c3=cur();delete c3.view._laid;save();b.target.textContent=`${r.subs.length} found · ${n} new → Graph`;renderSubList(out,r.subs)})};
+    out.innerHTML=reconCard(dom,d);
+    let foundSubs=[];
+    $('#rc-subs',out)&&($('#rc-subs',out).onclick=async b=>{b.target.disabled=true;b.target.textContent='querying crt.sh…';const r=await certSubs(dom);let n=0;r.subs.slice(0,120).forEach(s=>{if(s!==dom&&addEntity('subdomain',s,{from:e.id,rel:'sub',source:'crt.sh'}))n++});e.data.subCount=r.subs.length;foundSubs=r.subs.filter(s=>s!==dom);const c3=cur();delete c3.view._laid;save();b.target.disabled=false;b.target.textContent=`${r.subs.length} found · ${n} new · scan takeover`;b.target.onclick=()=>takeoverUI(out,foundSubs);renderSubList(out,r.subs)});
+    $('#rc-dnssec',out)&&($('#rc-dnssec',out).onclick=async b=>{b.target.disabled=true;b.target.textContent='checking…';const r=await dnssecCheck(dom);b.target.disabled=false;b.target.textContent='DNSSEC';$('#rc-extra',out).innerHTML=`<div class="card mt"><b>DNSSEC</b> — ${r.error?'<span class="amb">'+esc(r.error)+'</span>':(r.enabled?'<span style="color:#7CFC9A">enabled</span> ('+r.keys+' DNSKEY'+(r.ad?', validated':'')+')':'<span class="amb">not enabled — DNS answers can be spoofed</span>')}</div>`});
+    $('#rc-typo',out)&&($('#rc-typo',out).onclick=async b=>{b.target.disabled=true;const ex=$('#rc-extra',out);ex.innerHTML='<div class="card mt"><span class="spin"></span> <span id="typm">generating lookalikes…</span></div>';const r=await typoScan(dom,(i,t)=>{const m=$('#typm',out);if(m)m.textContent=`resolving ${i}/${t}`});b.target.disabled=false;
+      ex.innerHTML=`<div class="card mt"><b>Typosquat scan</b> — ${r.checked} lookalikes checked, <span class="red">${r.live.length} resolve</span>${r.live.length?':<div class="mono tiny mono-break mt">'+r.live.map(x=>esc(x.domain)+' → '+esc(x.ip)).join('<br>')+'</div><button class="btn xs mt" id="typadd">+ Add live ones to graph</button>':' (none active)'}</div>`;
+      $('#typadd',ex)&&($('#typadd',ex).onclick=()=>{r.live.forEach(x=>addEntity('domain',x.domain,{from:e.id,rel:'typosquat',source:'typoscan',tags:['typosquat']}));const c4=cur();delete c4.view._laid;toast(r.live.length+' added')})})};
+    function takeoverUI(out,subs){const ex=$('#rc-extra',out);if(!subs.length){ex.innerHTML='<div class="card mt tiny muted">Run subdomains first.</div>';return}ex.innerHTML='<div class="card mt"><span class="spin"></span> <span id="tkm">scanning CNAMEs…</span></div>';
+      takeoverScan(subs.slice(0,80),(i,t)=>{const m=$('#tkm',out);if(m)m.textContent=`checking ${i}/${t}`}).then(res=>{ex.innerHTML=`<div class="card mt"><b>Takeover scan</b> — ${res.length?res.length+' service CNAME(s) found':'no claimable services found'}${res.map(r=>`<div class="mit mt"><b class="${r.resolves?'amb':'red'}">${r.resolves?'▲':'●'}</b><span>${esc(r.sub)} → ${esc(r.service)}<br><span class="tiny ${r.resolves?'muted':'red'}">${esc(r.risk)}</span></span></div>`).join('')}</div>`})};
   $('#rc-go',host).onclick=run;$('#rc-in',host).addEventListener('keydown',e=>{if(e.key==='Enter')run()});
   $('#bp-go',host).onclick=async()=>{const pw=$('#bp-in',host).value;if(!pw)return;const o=$('#bp-out',host);o.innerHTML='<span class="spin"></span> checking…';try{const n=await pwnedPassword(pw);o.innerHTML=n?`<span class="red">⚠ Seen ${n.toLocaleString()} times in breaches — do not use this password.</span>`:'<span style="color:#7CFC9A">✓ Not found in known breach corpora.</span>'}catch(e){o.innerHTML='<span class="amb">'+esc(errMsg(e))+'</span>'}}}
 function reconCard(dom,d){const sc=['#7CFC9A','#9cff57','#ffd23f','#ffb020','#ffb020','#ff2233'][d.postureScore];
@@ -98,18 +115,23 @@ function reconCard(dom,d){const sc=['#7CFC9A','#9cff57','#ffd23f','#ffb020','#ff
    ${d.a&&d.a.length?`<dt>A</dt><dd>${d.a.map(esc).join(', ')}</dd>`:''}${d.mx&&d.mx.length?`<dt>MX</dt><dd>${d.mx.map(esc).join('<br>')}</dd>`:''}</dl>
    ${d.saas.length?`<p class="small mt">SaaS in use: ${d.saas.map(s=>`<span class="tag">${esc(s)}</span>`).join(' ')}</p>`:''}
    ${d.postureWhy.length?`<details class="mt"><summary>Spoofing posture — ${d.postureWhy.length} issue(s)</summary><ul class="small" style="margin:6px 0;padding-left:18px">${d.postureWhy.map(w=>`<li class="amb">${esc(w)}</li>`).join('')}${d.postureGood.map(w=>`<li style="color:#7CFC9A">${esc(w)}</li>`).join('')}</ul></details>`:''}
-   <div class="mt"><button class="btn sm" id="rc-subs">▸ Enumerate subdomains (crt.sh)</button></div><div id="rc-sublist"></div>
+   <div class="row wrap mt"><button class="btn sm" id="rc-subs">▸ Subdomains (crt.sh)</button><button class="btn sm" id="rc-dnssec">DNSSEC</button><button class="btn sm" id="rc-typo">Typosquats</button></div>
+   <div id="rc-sublist"></div><div id="rc-extra"></div>
    ${d.errors.length?`<details class="mt"><summary>${d.errors.length} lookup note(s)</summary><p class="tiny muted">${d.errors.map(esc).join('<br>')}</p></details>`:''}</div>`}
 function renderSubList(out,subs){const el=$('#rc-sublist',out);if(!el)return;el.innerHTML=`<div class="mt tiny muted">${subs.length} unique names (added up to 120 to graph):</div><div class="mono-break tiny" style="max-height:200px;overflow:auto;margin-top:4px">${subs.slice(0,400).map(esc).join('<br>')}</div>`}
 
 /* ---------- Forensics ---------- */
 function vForensic(host){const c=cur();const imgs=ents('image');
-  host.innerHTML=`<div class="h1">Image Forensics</div>
-   <div class="card hot"><div class="corner"></div><label class="lb">Load image (stays on device)</label>
-    <input type="file" accept="image/*" id="fx-file" class="in"><p class="tiny muted mt">EXIF + GPS, device, timestamps, edit history, error-level analysis and a perceptual hash for spotting reused copies. HEIC must be converted to JPEG first.</p></div>
+  host.innerHTML=`<div class="h1">File Forensics</div>
+   <div class="card hot"><div class="corner"></div><label class="lb">Load file (stays on device)</label>
+    <input type="file" accept="image/*,.pdf,.docx,.xlsx,.pptx,application/pdf" id="fx-file" class="in"><p class="tiny muted mt">Images: EXIF, GPS, device, edit history, ELA, perceptual hash. PDF & Office: author, software, dates, revisions. Any file: hashes + strings. HEIC must be JPEG first.</p></div>
    <div id="fx-out"></div>
    ${imgs.length?`<div class="h2">Saved images (${imgs.length})</div><div class="gallery" id="fx-gal">${imgs.map(e=>`<img src="${e.data&&e.data.thumb||''}" data-id="${e.id}" title="${esc(e.value)}">`).join('')}</div>`:''}`;
-  $('#fx-file',host).onchange=e=>{const f=e.target.files[0];if(f)analyzeImage(f,host)};
+  $('#fx-file',host).onchange=e=>{const f=e.target.files[0];if(!f)return;const n=f.name.toLowerCase();
+    if(/^image\//.test(f.type)||/\.(jpe?g|png|webp|gif|tiff?|bmp)$/.test(n))analyzeImage(f,host);
+    else if(/\.pdf$/.test(n)||f.type==='application/pdf')analyzeDoc(f,host,'pdf');
+    else if(/\.(docx|xlsx|pptx|dotx)$/.test(n))analyzeDoc(f,host,'office');
+    else analyzeDoc(f,host,'raw')};
   $('#fx-gal',host)&&$$('#fx-gal img',host).forEach(im=>im.onclick=async()=>{const e=c.entities.find(x=>x.id===im.dataset.id);if(e&&e.data.fileId){const buf=await RX.getFile(e.data.fileId);if(buf){const blob=new Blob([buf]);analyzeImage(new File([blob],e.value,{type:'image/*'}),host,e)}}})}
 async function analyzeImage(file,host,existing){const out=$('#fx-out',host);out.innerHTML='<div class="card"><span class="spin"></span> reading…</div>';
   try{const buf=await file.arrayBuffer();const meta=parseImageMeta(buf);const url=URL.createObjectURL(new Blob([buf],{type:file.type||'image/jpeg'}));
@@ -142,6 +164,30 @@ async function analyzeImage(file,host,existing){const out=$('#fx-out',host);out.
       const c3=cur();delete c3.view._laid;toast('Saved to case');render()};
     $('#fx-save',out)&&($('#fx-save',out).onclick=saveImg);$('#fx-place',out)&&($('#fx-place',out).onclick=saveImg);
   }catch(e){out.innerHTML=`<div class="card err">Error: ${esc(e.message)}</div>`}}
+async function analyzeDoc(file,host,kind){const out=$('#fx-out',host);out.innerHTML='<div class="card"><span class="spin"></span> parsing…</div>';
+  try{const buf=await file.arrayBuffer();const h=await hashFile(buf);const kv=[['File',file.name],['Size',file.size.toLocaleString()+' bytes']];
+    let title='Document',findings=[];
+    if(kind==='pdf'){const m=pdfMeta(buf);title='PDF';kv.push(['PDF version',m.version],['Pages',m.pages]);
+      ['Title','Author','Subject','Keywords','Creator','Producer','CreationDate','ModDate'].forEach(k=>{if(m[k])kv.push([k,m[k]])});
+      if(m.xmp)for(const k in m.xmp)kv.push(['XMP:'+k,m.xmp[k]]);
+      if(m.encrypted)findings.push(['a','Encrypted']);if(m.hasJS)findings.push(['r','Contains JavaScript / auto-action — treat with caution']);if(m.hasForm)findings.push(['w','Has form fields']);if(m.hasEmbedded)findings.push(['a','Has embedded files']);
+      if(m.Author)addEntity('finding',`PDF author: ${m.Author}`,{source:'doc forensics',tags:['pdf']});}
+    else if(kind==='office'){const m=await officeMeta(buf);title=m.kind;
+      [['Creator',m.creator],['Last modified by',m.lastModifiedBy],['Created',m.created],['Modified',m.modified],['Revision',m.revision],['Title',m.title],['Subject',m.subject],['Keywords',m.keywords],['Application',m.application],['App version',m.appVersion],['Company',m.company],['Manager',m.manager],['Template',m.template],['Edit time (min)',m.totalTime],['Pages/Slides',m.pages],['Words',m.words]].forEach(([k,v])=>{if(v)kv.push([k,v])});
+      (m.custom||[]).forEach(cp=>kv.push(['Custom',cp]));
+      if(m.creator)addEntity('finding',`Doc creator: ${m.creator}`,{source:'doc forensics',tags:['office']});
+      if(m.lastModifiedBy&&m.lastModifiedBy!==m.creator)findings.push(['a',`Last edited by a different person: ${m.lastModifiedBy}`]);
+      if(m.company)findings.push(['w','Company metadata: '+m.company]);}
+    else{title='Raw file';}
+    const strs=extractStrings(buf,6,120);
+    out.innerHTML=`<div class="card hot"><div class="h2" style="margin-top:0">${esc(title)} · ${esc(file.name)}</div>
+      ${findings.length?findings.map(([k,s])=>`<div class="mit"><b class="${k==='r'?'red':k==='a'?'amb':'muted'}">${k==='r'?'●':k==='a'?'▲':'○'}</b><span>${esc(s)}</span></div>`).join(''):''}
+      <dl class="kv mt">${kv.filter(x=>x[1]!=null&&x[1]!=='').map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(String(v).slice(0,200))}</dd>`).join('')}</dl>
+      <div class="h2">Hashes</div><p class="mono tiny mono-break">MD5 ${h.md5}<br>SHA1 ${h.sha1}<br>SHA256 ${h.sha256}</p>
+      <details class="mt"><summary>Strings (${strs.length})</summary><div class="mono tiny mono-break" style="max-height:220px;overflow:auto;margin-top:6px">${strs.map(esc).join('<br>')}</div></details>
+      <div class="mt"><button class="btn sm" id="fx-iocs">Extract IOCs from strings</button></div><div id="fx-ioc-out"></div></div>`;
+    $('#fx-iocs',out).onclick=()=>{const io=extractIOCs(strs.join('\n'));const g=Object.entries(io).filter(([k,v])=>v.length);$('#fx-ioc-out',out).innerHTML=g.length?g.map(([k,v])=>`<div class="mt tiny"><span class="tag">${k} ${v.length}</span> ${v.slice(0,20).map(esc).join(', ')}</div>`).join(''):'<p class="tiny muted mt">No indicators in strings.</p>'};
+  }catch(e){out.innerHTML=`<div class="card err">Error: ${esc(e.message)}</div>`}}
 function dupNote(dh){const c=cur();const m=ents('image').map(e=>({e,d:hamming(dh,e.data&&e.data.dhash)})).filter(x=>x.d<=10&&x.e.data).sort((a,b)=>a.d-b.d);
   if(!m.length)return'<p class="tiny muted">No near-duplicate among saved images.</p>';return`<p class="small red mt">⚠ Looks like saved image(s):</p>${m.slice(0,4).map(x=>`<p class="tiny">${esc(x.e.value)} — distance ${x.d} ${x.d<=4?'(near-identical)':'(similar)'}</p>`).join('')}`}
 function matchList(ex,dh){return dupNote(dh)}
@@ -172,11 +218,18 @@ function vTimeline(host){const c=cur();const ev=[...c.events].sort((a,b)=>String
 /* ---------- More / report / settings ---------- */
 function vMore(host){const c=cur();host.innerHTML=`<div class="h1">Case & Tools</div>
   <div class="card"><div class="row between"><div><b class="wht">${esc(c.name)}</b><div class="tiny muted">created ${esc(fmtD(c.created))}</div></div><button class="btn xs" id="m-rename">RENAME</button></div></div>
-  <div class="grid2">
+  <div class="tools">
     <div class="tool" id="m-report"><i>▦</i><b>Report (PDF)</b><span>Full dossier → print to PDF</span></div>
-    <div class="tool" id="m-extract"><i>⛃</i><b>IOC Extractor</b><span>Pull indicators from pasted text</span></div>
+    <div class="tool" id="m-email"><i>✉</i><b>Email Headers</b><span>Hops · origin IP · spoof flags</span></div>
+    <div class="tool" id="m-extract"><i>⛃</i><b>IOC Extractor</b><span>Pull indicators from text</span></div>
+    <div class="tool" id="m-hash"><i>#</i><b>Hash Toolkit</b><span>MD5 · SHA1 · SHA256</span></div>
+    <div class="tool" id="m-decode"><i>⟷</i><b>Decoder Bench</b><span>Base64 · hex · JWT · time</span></div>
     <div class="tool" id="m-phone"><i>☏</i><b>Phone Analyzer</b><span>Country · carrier · format</span></div>
-    <div class="tool" id="m-export"><i>⤓</i><b>Backup / Export</b><span>Encrypted vault export</span></div>
+    <div class="tool" id="m-strip"><i>⌫</i><b>Metadata Stripper</b><span>Clean your own photos</span></div>
+    <div class="tool" id="m-pass"><i>⚿</i><b>Passphrase Gen</b><span>Strong keys · strength meter</span></div>
+    <div class="tool" id="m-search"><i>⌕</i><b>Search All Cases</b><span>Find any entity fast</span></div>
+    <div class="tool" id="m-iocexp"><i>⇪</i><b>Export IOCs</b><span>CSV · MISP · STIX</span></div>
+    <div class="tool" id="m-export"><i>⤓</i><b>Backup / Vault</b><span>Encrypted export</span></div>
     <div class="tool" id="m-cases"><i>▤</i><b>Switch case</b><span>${S.cases.length} case(s)</span></div>
     <div class="tool" id="m-set"><i>⚙</i><b>Settings</b><span>Lock · wipe · engine</span></div>
   </div>
@@ -189,7 +242,46 @@ function vMore(host){const c=cur();host.innerHTML=`<div class="h1">Case & Tools<
   $('#m-extract',host).onclick=()=>extractPanel(P);
   $('#m-export',host).onclick=()=>exportPanel(P);
   $('#m-cases',host).onclick=()=>casesPanel(P);
-  $('#m-set',host).onclick=()=>settingsPanel(P);}
+  $('#m-set',host).onclick=()=>settingsPanel(P);
+  $('#m-email',host).onclick=()=>emailPanel(P);
+  $('#m-hash',host).onclick=()=>hashPanel(P);
+  $('#m-decode',host).onclick=()=>decodePanel(P);
+  $('#m-strip',host).onclick=()=>stripPanel(P);
+  $('#m-pass',host).onclick=()=>passPanel(P);
+  $('#m-search',host).onclick=()=>searchPanel(P);
+  $('#m-iocexp',host).onclick=()=>iocExportPanel(P);
+  P.scrollIntoView&&setTimeout(()=>{},0);}
+function scrollP(P){setTimeout(()=>{P.scrollIntoView({behavior:'smooth',block:'start'})},60)}
+function emailPanel(P){P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">Email Header Analyzer</div><textarea class="in" id="em-in" placeholder="Paste the full raw email headers (or the whole .eml). In most apps: Show original / View source."></textarea><div class="row mt"><button class="btn pri" id="em-go">ANALYZE</button></div><div id="em-out" class="mt"></div></div>`;scrollP(P);
+  $('#em-go',P).onclick=()=>{const r=analyzeEmailHeaders($('#em-in',P).value);const o=$('#em-out',P);
+    o.innerHTML=`${r.flags.map(([k,s])=>`<div class="mit"><b class="${k==='r'?'red':k==='a'?'amb':'muted'}">${k==='r'?'●':k==='a'?'▲':'○'}</b><span>${esc(s)}</span></div>`).join('')}
+    <dl class="kv mt"><dt>From</dt><dd>${esc(r.from)}</dd>${r.returnPath?`<dt>Return-Path</dt><dd>${esc(r.returnPath)}</dd>`:''}${r.replyTo?`<dt>Reply-To</dt><dd>${esc(r.replyTo)}</dd>`:''}<dt>Subject</dt><dd>${esc(r.subject)}</dd><dt>Date</dt><dd>${esc(r.date)}</dd>${r.originIP?`<dt>Origin IP</dt><dd>${esc(r.originIP)}</dd>`:''}${r.mailer?`<dt>Mailer</dt><dd>${esc(r.mailer)}</dd>`:''}<dt>Auth</dt><dd>SPF ${esc(r.spf||'—')} · DKIM ${esc(r.dkim||'—')} · DMARC ${esc(r.dmarc||'—')}</dd></dl>
+    ${r.hops.length?`<details class="mt"><summary>Relay chain (${r.hopCount} hops)</summary>${r.hops.map((h,i)=>`<div class="tiny mt">${i+1}. ${esc(h.from||'?')} → ${esc(h.by||'?')} ${h.ip?'<span class="red">['+esc(h.ip)+']</span>':''}<br><span class="muted">${esc(h.date)}</span></div>`).join('')}</details>`:''}
+    ${r.originIP?`<button class="btn sm mt" id="em-ip">+ Add origin IP to case</button>`:''}`;
+    $('#em-ip',o)&&($('#em-ip',o).onclick=()=>{addEntity('host',r.originIP,{source:'email header'});if(r.fromDom)addEntity('domain',r.fromDom,{source:'email'});const c=cur();delete c.view._laid;toast('Added')})}}
+function hashPanel(P){P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">Hash Toolkit</div><label class="lb">Hash a file</label><input type="file" id="hs-f" class="in"><label class="lb">or hash text</label><input class="in" id="hs-t" placeholder="type or paste text"><div class="row mt"><button class="btn" id="hs-tg">HASH TEXT</button></div><div id="hs-out" class="mt tiny muted">MD5, SHA-1, SHA-256 computed on-device.</div></div>`;scrollP(P);
+  const show=h=>{$('#hs-out',P).innerHTML=`<p class="mono tiny mono-break">MD5&nbsp;&nbsp;&nbsp;&nbsp;${h.md5}<br>SHA1&nbsp;&nbsp;&nbsp;${h.sha1}<br>SHA256&nbsp;${h.sha256}${h.size!=null?'<br><span class="muted">'+h.size.toLocaleString()+' bytes</span>':''}</p>`};
+  $('#hs-f',P).onchange=async e=>{const f=e.target.files[0];if(!f)return;$('#hs-out',P).innerHTML='<span class="spin"></span>';show(await hashFile(await f.arrayBuffer()))};
+  $('#hs-tg',P).onclick=async()=>{const t=$('#hs-t',P).value;if(!t)return;show(await hashFile(enc.encode(t)))}}
+function decodePanel(P){const ops=[['b64d','Base64 decode'],['b64e','Base64 encode'],['urld','URL decode'],['urle','URL encode'],['hexd','Hex → text'],['hexe','Text → hex'],['rot13','ROT13'],['jwt','JWT decode'],['ts','Unix time → date']];
+  P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">Decoder Bench</div><textarea class="in" id="dc-in" placeholder="paste input"></textarea><label class="lb">Operation</label><select class="in" id="dc-op">${ops.map(o=>`<option value="${o[0]}">${o[1]}</option>`).join('')}</select><div class="row mt"><button class="btn pri" id="dc-go">RUN</button><button class="btn" id="dc-cp">COPY OUT</button></div><pre class="mono tiny mono-break mt" id="dc-out" style="white-space:pre-wrap;background:#000;border:1px solid var(--line2);border-radius:3px;padding:8px;min-height:40px"></pre></div>`;scrollP(P);
+  const run=()=>{$('#dc-out',P).textContent=tryDecode($('#dc-op',P).value,$('#dc-in',P).value)};
+  $('#dc-go',P).onclick=run;$('#dc-op',P).onchange=run;$('#dc-cp',P).onclick=()=>copy($('#dc-out',P).textContent)}
+function stripPanel(P){P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">Metadata Stripper</div><p class="small muted">Removes EXIF, GPS and all metadata from your own photo by re-encoding it. Downloads a clean copy. The original is untouched.</p><input type="file" accept="image/*" id="sp-f" class="in mt"><div id="sp-out" class="mt"></div></div>`;scrollP(P);
+  $('#sp-f',P).onchange=async e=>{const f=e.target.files[0];if(!f)return;const o=$('#sp-out',P);o.innerHTML='<span class="spin"></span> stripping…';try{const before=parseImageMeta(await f.arrayBuffer());const blob=await stripImage(f);const had=Object.keys(before.tags).length+(before.gps?1:0);
+    o.innerHTML=`<p class="small">${had?'<span class="red">Removed metadata'+(before.gps?' incl. GPS':'')+'.</span>':'No metadata was present.'} Clean copy ready.</p><button class="btn pri mt" id="sp-dl">DOWNLOAD CLEAN COPY</button>`;
+    $('#sp-dl',o).onclick=()=>download('clean_'+f.name.replace(/\.[^.]+$/,'')+(/.png$/i.test(f.name)?'.png':'.jpg'),blob)}catch(err){o.innerHTML='<span class="amb">'+esc(err.message)+'</span>'}}}
+function passPanel(P){P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">Passphrase Generator</div><label class="lb">Words: <span id="pp-n">5</span></label><input type="range" id="pp-r" min="3" max="8" value="5" style="width:100%;accent-color:var(--red)"><div class="row mt"><button class="btn pri" id="pp-go">GENERATE</button><button class="btn" id="pp-cp">COPY</button></div><p class="mono mt" id="pp-out" style="word-break:break-all;color:#fff"></p>
+  <div class="h2">Strength meter</div><input class="in" id="pp-test" placeholder="type a password to rate it"><div id="pp-str" class="mt tiny muted">—</div></div>`;scrollP(P);
+  const gen=()=>{const r=genPassphrase(+$('#pp-r',P).value);$('#pp-out',P).textContent=r.phrase;$('#pp-out',P).dataset.v=r.phrase;$('#pp-str',P).innerHTML=`≈ ${r.bits} bits entropy`};
+  $('#pp-r',P).oninput=e=>$('#pp-n',P).textContent=e.target.value;$('#pp-go',P).onclick=gen;$('#pp-cp',P).onclick=()=>copy($('#pp-out',P).dataset.v||'');
+  $('#pp-test',P).oninput=e=>{const s=pwStrength(e.target.value);const col=s.bits<40?'#ff2233':s.bits<60?'#ffb020':'#7CFC9A';$('#pp-str',P).innerHTML=`<span style="color:${col}">${s.label}</span> — ≈ ${s.bits} bits`};gen()}
+function searchPanel(P){P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">Search All Cases</div><input class="in" id="sr-in" placeholder="domain, email, name, tag…" autocomplete="off"><div id="sr-out" class="mt"></div></div>`;scrollP(P);
+  $('#sr-in',P).oninput=e=>{const hits=searchAll(e.target.value);const o=$('#sr-out',P);if(!e.target.value.trim()){o.innerHTML='';return}
+    o.innerHTML=hits.length?hits.map(h=>`<div class="ent" data-cid="${h.case.id}"><span class="dot" style="color:${h.type==='entity'?TYPES[h.e.type].c:'#ff8a3c'}"></span><div class="v">${esc(h.type==='entity'?h.e.value:h.ev.title)}<div class="s">${esc(h.case.name)} · ${h.type==='entity'?TYPES[h.e.type].l:'event'}</div></div></div>`).join(''):'<p class="small muted">No matches.</p>';
+    $$('[data-cid]',o).forEach(el=>el.onclick=()=>{S.active=el.dataset.cid;save();nav('graph')})}}
+function iocExportPanel(P){P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">Export IOCs</div><p class="small muted">Export this case's indicators (emails, domains, IPs, URLs) for other tools.</p><div class="row wrap mt"><button class="btn" data-f="csv">CSV</button><button class="btn" data-f="misp">MISP JSON</button><button class="btn" data-f="stix">STIX 2.1</button></div></div>`;scrollP(P);
+  $$('[data-f]',P).forEach(b=>b.onclick=()=>{const r=exportIOCs(b.dataset.f);if(!r){toast('Nothing to export','bad');return}download(cur().name.replace(/\W+/g,'_')+'_'+r.name,r.data,r.mime);toast('Exported '+r.name)})}
 function phonePanel(P){P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">Phone Analyzer</div><div class="row"><input class="in grow" id="ph-in" placeholder="03XX XXXXXXX or +CC..." inputmode="tel"><button class="btn pri" id="ph-go">PARSE</button></div><div id="ph-out" class="mt"></div></div>`;
   const run=()=>{const r=parsePhone($('#ph-in',P).value,S.settings.defaultCC);const o=$('#ph-out',P);if(!r){o.innerHTML='';return}
     o.innerHTML=`<dl class="kv"><dt>Valid</dt><dd>${r.valid?'<span style="color:#7CFC9A">yes</span>':'<span class="red">no'+(r.reason?' — '+esc(r.reason):'')+'</span>'}</dd><dt>Country</dt><dd>${esc(r.country)} (+${r.cc})</dd><dt>Type</dt><dd>${esc(r.type)}</dd>${r.carrier?`<dt>Carrier</dt><dd>${esc(r.carrier)}</dd>`:''}${r.region?`<dt>Region</dt><dd>${esc(r.region)}</dd>`:''}<dt>E.164</dt><dd>${esc(r.e164)}</dd><dt>National</dt><dd>${esc(r.national||'')}</dd></dl>
