@@ -372,6 +372,86 @@ function aiProvenance(meta,buf){const out={ai:[],c2pa:false,prompt:'',genTool:''
   // Adobe/Photoshop generative fill leaves XMP hints
   if(/GenerativeFill|generativeFill|aiGenerated|digitalSourceType.*trainedAlgorithmicMedia/i.test(meta.xmp||''))out.ai.push('Adobe Generative');
   out.ai=[...new Set(out.ai)];return out}
+/* ================= OSINT batch: wallets, chronolocation, MAC, IP ================= */
+
+/* ---------- keccac-256 (for Ethereum EIP-55) ---------- */
+function keccak256hex(bytes){
+  const RC=[1n,0x8082n,0x800000000000808an,0x8000000080008000n,0x808bn,0x80000001n,0x8000000080008081n,0x8000000000008009n,0x8an,0x88n,0x80008009n,0x8000000an,0x8000808bn,0x800000000000008bn,0x8000000000008089n,0x8000000000008003n,0x8000000000008002n,0x8000000000000080n,0x800an,0x800000008000000an,0x8000000080008081n,0x8000000000008080n,0x80000001n,0x8000000080008008n];
+  const r=[0,1,62,28,27,36,44,6,55,20,3,10,43,25,39,41,45,15,21,8,18,2,61,56,14];
+  const M=(1n<<64n)-1n;const rotl=(x,n)=>((x<<BigInt(n))|(x>>(64n-BigInt(n))))&M;
+  let A=new Array(25).fill(0n);
+  const u=bytes instanceof Uint8Array?bytes:new Uint8Array(bytes);const rate=136;
+  const pad=new Uint8Array(Math.ceil((u.length+1)/rate)*rate);pad.set(u);pad[u.length]^=0x01;pad[pad.length-1]^=0x80;
+  for(let off=0;off<pad.length;off+=rate){
+    for(let i=0;i<rate/8;i++){let lane=0n;for(let b=7;b>=0;b--)lane=(lane<<8n)|BigInt(pad[off+i*8+b]);A[i]^=lane}
+    for(let round=0;round<24;round++){
+      const C=new Array(5);for(let x=0;x<5;x++)C[x]=A[x]^A[x+5]^A[x+10]^A[x+15]^A[x+20];
+      const D=new Array(5);for(let x=0;x<5;x++)D[x]=C[(x+4)%5]^rotl(C[(x+1)%5],1);
+      for(let x=0;x<5;x++)for(let y=0;y<5;y++)A[x+5*y]^=D[x];
+      const B=new Array(25);for(let x=0;x<5;x++)for(let y=0;y<5;y++)B[y+5*((2*x+3*y)%5)]=rotl(A[x+5*y],r[x+5*y]);
+      for(let x=0;x<5;x++)for(let y=0;y<5;y++)A[x+5*y]=B[x+5*y]^((~B[(x+1)%5+5*y])&B[(x+2)%5+5*y]);
+      A[0]^=RC[round];
+    }
+  }
+  let out='';for(let i=0;i<4;i++){let lane=A[i];for(let b=0;b<8;b++){out+=(Number(lane&0xffn)).toString(16).padStart(2,'0');lane>>=8n}}
+  return out}
+
+/* ---------- base58 / bech32 ---------- */
+const B58A='123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+const XRPA='rpshnaf39wBUDNEGHJKLM4PQRST7VWXYZ2bcdeCg65jkm8oFqi1tuvAxyz';
+function b58dec(s,alpha){alpha=alpha||B58A;const bytes=[0];for(const ch of s){const v=alpha.indexOf(ch);if(v<0)return null;let carry=v;for(let j=0;j<bytes.length;j++){carry+=bytes[j]*58;bytes[j]=carry&0xff;carry=carry>>8}while(carry){bytes.push(carry&0xff);carry=carry>>8}}
+  let zeros=0;for(const ch of s){if(ch===alpha[0])zeros++;else break}for(let i=0;i<zeros;i++)bytes.push(0);return new Uint8Array(bytes.reverse())}
+async function b58check(s,alpha){const d=b58dec(s,alpha);if(!d||d.length<5)return null;const payload=d.slice(0,-4),csum=d.slice(-4);
+  const h1=await crypto.subtle.digest('SHA-256',payload);const h2=new Uint8Array(await crypto.subtle.digest('SHA-256',h1));
+  for(let i=0;i<4;i++)if(h2[i]!==csum[i])return null;return payload}
+const BECH='qpzry9x8gf2tvdw0s3jn54khce6mua7l';
+function bech32Verify(s){s=s.toLowerCase();const pos=s.lastIndexOf('1');if(pos<1||pos+7>s.length)return null;const hrp=s.slice(0,pos),data=s.slice(pos+1);
+  const vals=[];for(const c of data){const v=BECH.indexOf(c);if(v<0)return null;vals.push(v)}
+  const hrpExp=[...hrp].map(c=>c.charCodeAt(0)>>5).concat([0],[...hrp].map(c=>c.charCodeAt(0)&31));
+  let chk=1;const poly=v=>{for(const x of v){const b=chk>>25;chk=((chk&0x1ffffff)<<5)^x;const G=[0x3b6a57b2,0x26508e6d,0x1ea119fa,0x3d4233dd,0x2a1462b3];for(let i=0;i<5;i++)if((b>>i)&1)chk^=G[i]}};
+  poly(hrpExp);poly(vals);const m=chk;return(m===1||m===0x2bc830a3)?{hrp,m}:null}
+
+async function validateWallet(addr){addr=String(addr).trim();if(!addr)return null;
+  if(/^0x[0-9a-fA-F]{40}$/.test(addr)){const a=addr.slice(2);let checksum='n/a';
+    if(a!==a.toLowerCase()&&a!==a.toUpperCase()){const h=keccak256hex(enc.encode(a.toLowerCase()));let ok=true;for(let i=0;i<40;i++){const up=parseInt(h[i],16)>=8;if(/[a-fA-F]/.test(a[i])&&((up&&a[i]!==a[i].toUpperCase())||(!up&&a[i]!==a[i].toLowerCase()))){ok=false;break}}checksum=ok?'valid (EIP-55)':'INVALID checksum — likely a typo';}
+    else checksum='no mixed-case checksum (all one case)';
+    return{valid:checksum!=='INVALID checksum — likely a typo',chain:'Ethereum / EVM (ETH, BNB, Polygon, Arbitrum…)',type:'0x address',note:'Checksum: '+checksum}}
+  if(/^(bc1|tb1)[a-z0-9]{6,87}$/i.test(addr)){const v=bech32Verify(addr);return{valid:!!v,chain:'Bitcoin'+(/^tb1/i.test(addr)?' testnet':''),type:'bech32 (SegWit)',note:v?'checksum valid':'checksum FAILED'}}
+  if(/^(ltc1)[a-z0-9]{6,87}$/i.test(addr)){const v=bech32Verify(addr);return{valid:!!v,chain:'Litecoin',type:'bech32',note:v?'checksum valid':'checksum FAILED'}}
+  if(/^[13][a-km-zA-HJ-NP-Z1-9]{25,34}$/.test(addr)){const p=await b58check(addr);if(!p)return{valid:false,chain:'Bitcoin (guess)',type:'base58',note:'checksum FAILED — not a valid address'};const ver=p[0];return{valid:true,chain:'Bitcoin',type:ver===0?'P2PKH (legacy, 1…)':ver===5?'P2SH (3…)':'base58 v'+ver,note:'checksum valid'}}
+  if(/^T[a-km-zA-HJ-NP-Z1-9]{33}$/.test(addr)){const p=await b58check(addr);return{valid:!!p&&p[0]===0x41,chain:'TRON (TRX)',type:'base58check',note:p&&p[0]===0x41?'checksum valid':'checksum FAILED'}}
+  if(/^[LM3][a-km-zA-HJ-NP-Z1-9]{26,33}$/.test(addr)){const p=await b58check(addr);return{valid:!!p,chain:'Litecoin (legacy)',type:'base58',note:p?'checksum valid':'checksum FAILED'}}
+  if(/^D[5-9A-HJ-NP-U][a-km-zA-HJ-NP-Z1-9]{32}$/.test(addr)){const p=await b58check(addr);return{valid:!!p,chain:'Dogecoin',type:'base58',note:p?'checksum valid':'checksum FAILED'}}
+  if(/^r[a-km-zA-HJ-NP-Z1-9]{24,34}$/.test(addr)){const d=b58dec(addr,XRPA);if(d&&d.length>=5){const payload=d.slice(0,-4),csum=d.slice(-4);const h1=await crypto.subtle.digest('SHA-256',payload);const h2=new Uint8Array(await crypto.subtle.digest('SHA-256',h1));let ok=true;for(let i=0;i<4;i++)if(h2[i]!==csum[i])ok=false;return{valid:ok,chain:'XRP Ledger',type:'base58 (ripple alphabet)',note:ok?'checksum valid':'checksum FAILED'}}return{valid:false,chain:'XRP (guess)',type:'base58',note:'decode failed'}}
+  if(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(addr)){const d=b58dec(addr);if(d&&d.length===32)return{valid:true,chain:'Solana (likely)',type:'base58 32-byte',note:'length valid (Solana has no checksum)'};}
+  return{valid:false,chain:'Unknown',type:'unrecognised',note:'Does not match a known address format'}}
+
+/* ---------- solar position (NOAA) for chronolocation ---------- */
+function solarPosition(lat,lon,date){const rad=Math.PI/180,deg=180/Math.PI;
+  const jd=date.getTime()/86400000+2440587.5;const t=(jd-2451545)/36525;
+  const L0=(280.46646+t*(36000.76983+t*0.0003032))%360;
+  const M=357.52911+t*(35999.05029-0.0001537*t);
+  const e=0.016708634-t*(0.000042037+0.0000001267*t);
+  const C=Math.sin(M*rad)*(1.914602-t*(0.004817+0.000014*t))+Math.sin(2*M*rad)*(0.019993-0.000101*t)+Math.sin(3*M*rad)*0.000289;
+  const trueLon=L0+C;const omega=125.04-1934.136*t;const lambda=trueLon-0.00569-0.00478*Math.sin(omega*rad);
+  const eps=23+(26+((21.448-t*(46.815+t*(0.00059-t*0.001813))))/60)/60+0.00256*Math.cos(omega*rad);
+  const decl=Math.asin(Math.sin(eps*rad)*Math.sin(lambda*rad))*deg;
+  const y=Math.tan(eps/2*rad)**2;
+  const Eq=4*deg*(y*Math.sin(2*L0*rad)-2*e*Math.sin(M*rad)+4*e*y*Math.sin(M*rad)*Math.cos(2*L0*rad)-0.5*y*y*Math.sin(4*L0*rad)-1.25*e*e*Math.sin(2*M*rad));
+  const mins=date.getUTCHours()*60+date.getUTCMinutes()+date.getUTCSeconds()/60;
+  const tst=(mins+Eq+4*lon)%1440;let ha=tst/4-180;if(ha< -180)ha+=360;
+  const zenith=Math.acos(Math.sin(lat*rad)*Math.sin(decl*rad)+Math.cos(lat*rad)*Math.cos(decl*rad)*Math.cos(ha*rad))*deg;
+  let elev=90-zenith;
+  let az=Math.acos((Math.sin(decl*rad)-Math.sin(lat*rad)*Math.cos(zenith*rad))/(Math.cos(lat*rad)*Math.sin(zenith*rad)))*deg;
+  if(isNaN(az))az=elev>0?180:0;if(ha>0)az=360-az;
+  return{elevation:+elev.toFixed(1),azimuth:+((az)%360).toFixed(1),decl:+decl.toFixed(2)}}
+
+/* ---------- MAC OUI (curated common vendors) ---------- */
+const OUI={'001A11':'Google','3C5AB4':'Google','F4F5E8':'Google','DA A1 19':'Google','001124':'Apple','F0DBF8':'Apple','A45E60':'Apple','D0E140':'Apple','3C0754':'Apple','F0B479':'Apple','A8667F':'Apple','BCE143':'Apple','04D3CF':'Apple','E0ACCB':'Apple','001377':'Samsung','5CF6DC':'Samsung','E8508B':'Samsung','C01885':'Samsung','D0176A':'Samsung','4C6641':'Samsung','78F882':'Samsung','001E10':'Huawei','48435A':'Huawei','E0191D':'Huawei','0C37DC':'Huawei','ACE215':'Huawei','286ED4':'Huawei','FC64BA':'Xiaomi','64CC2E':'Xiaomi','7451BA':'Xiaomi','286C07':'Xiaomi','F8A45F':'Xiaomi','98FAE3':'Xiaomi','000C29':'VMware','005056':'VMware','080027':'VirtualBox','525400':'QEMU/KVM','001C42':'Parallels','B827EB':'Raspberry Pi','DCA632':'Raspberry Pi','E45F01':'Raspberry Pi','D83ADD':'Raspberry Pi','2CCF67':'Raspberry Pi','18FE34':'Espressif (ESP)','5CCF7F':'Espressif','A020A6':'Espressif','246F28':'Espressif','3C71BF':'Espressif','001B63':'Cisco','00000C':'Cisco','E0D173':'Cisco','00D0B7':'Intel','001517':'Intel','3448ED':'Dell','B8CA3A':'Dell','18DBF2':'Dell','001A4B':'HP','3863BB':'HP','001E0B':'HP','0017FA':'Microsoft','001DD8':'Microsoft','C83F26':'Netgear','A040A0':'Netgear','9C3DCF':'Netgear','503EAA':'TP-Link','EC086B':'TP-Link','B0487A':'TP-Link','1C61B4':'TP-Link','FC7516':'Ubiquiti','802AA8':'Ubiquiti','24A43C':'Ubiquiti','788A20':'Ubiquiti','000E8F':'Sony','FCF152':'Sony','001315':'LG','00E091':'LG','647033':'LG','0050F2':'Microsoft','001F3B':'Intel','7CD1C3':'Amazon','FC65DE':'Amazon','44650D':'Amazon','68375A':'Amazon','0024E4':'Withings','ACBC32':'Apple','D4619D':'Apple','001A79':'TiVo','FCFBFB':'Cisco Meraki','E0CB4E':'ASUSTek','AC220B':'ASUSTek','04D9F5':'ASUSTek','2C56DC':'ASUSTek'};
+function macInfo(raw){const hex=String(raw).replace(/[^0-9a-fA-F]/g,'').toUpperCase();if(hex.length<6)return{valid:false};
+  const valid=hex.length===12;const b0=parseInt(hex.slice(0,2),16);
+  const prefix=hex.slice(0,6);let vendor=OUI[prefix]||OUI[prefix.replace(/(..)(..)(..)/,'$1 $2 $3')]||'';
+  return{valid,hex,oui:prefix.replace(/(..)(..)(..)/,'$1:$2:$3'),vendor:vendor||'Not in local database (bundled set covers common vendors)',multicast:(b0&1)===1,local:(b0&2)===2}}
 /* ================= analyst tools (keyless, on-device) ================= */
 
 /* ---------- MD5 (crypto.subtle has no MD5) ---------- */
@@ -922,7 +1002,9 @@ async function analyzeImage(file,host,existing){const out=$('#fx-out',host);out.
       ${prov.ai.length?`<div class="card mt" style="background:#1a0306;border-color:#ff2233"><b class="red">⚠ AI-GENERATED / AI-EDITED</b><div class="small mt">Signatures: ${prov.ai.map(esc).join(', ')}</div>${prov.prompt?`<details class="mt"><summary>Embedded prompt / parameters</summary><div class="mono tiny mono-break mt">${esc(prov.prompt)}</div></details>`:''}</div>`:''}
       ${prov.c2pa?`<p class="small mt amb">◆ C2PA / Content Credentials manifest present — this file carries signed provenance.</p>`:''}
       ${fn?`<p class="small mt">Filename pattern: <span class="red">${esc(fn.src)}</span>${fn.date?' · '+esc(fn.date):''}</p>`:''}
-      ${gps?`<div class="card mt" style="background:#1a0306;border-color:#ff2233"><b class="red">◉ GPS LOCATION</b><dl class="kv mt"><dt>Lat, Lon</dt><dd>${gps.lat}, ${gps.lon}</dd>${gps.alt!=null?`<dt>Altitude</dt><dd>${gps.alt} m</dd>`:''}${gps.dir!=null?`<dt>Heading</dt><dd>${gps.dir}°</dd>`:''}${gps.date?`<dt>GPS time</dt><dd>${esc(gps.date)} ${esc(gps.time)}</dd>`:''}</dl><div class="row mt"><button class="btn sm" id="fx-map">Open map</button><button class="btn sm" id="fx-place">+ Place to graph</button></div></div>`:'<p class="small mt muted">No GPS in metadata.</p>'}
+      ${gps?`<div class="card mt" style="background:#1a0306;border-color:#ff2233"><b class="red">◉ GPS LOCATION</b><dl class="kv mt"><dt>Lat, Lon</dt><dd>${gps.lat}, ${gps.lon}</dd>${gps.alt!=null?`<dt>Altitude</dt><dd>${gps.alt} m</dd>`:''}${gps.dir!=null?`<dt>Heading</dt><dd>${gps.dir}°</dd>`:''}${gps.date?`<dt>GPS time</dt><dd>${esc(gps.date)} ${esc(gps.time)}</dd>`:''}</dl><div class="row wrap mt"><button class="btn sm" id="fx-map">Open map</button><button class="btn sm" id="fx-place">+ Place to graph</button>${(gps.date||t.DateTimeOriginal)?`<button class="btn sm" id="fx-chrono">☀ Sun position</button>`:''}</div></div>`:'<p class="small mt muted">No GPS in metadata.</p>'}
+      <div class="h2">Reverse image search</div><p class="tiny muted">Copy the image, then open an engine and paste or drop it in.</p>
+      <div class="row wrap"><button class="btn sm" id="fx-copy">Copy image</button><button class="btn sm" id="ris-g">Google Lens</button><button class="btn sm" id="ris-y">Yandex</button><button class="btn sm" id="ris-b">Bing</button><button class="btn sm" id="ris-t">TinEye</button></div>
       <div class="h2">Manipulation signals (score ${man.score})</div>${man.signals.map(([k,s])=>`<div class="mit"><b class="${k==='r'?'red':k==='a'?'amb':'muted'}">${k==='r'?'●':k==='a'?'▲':'○'}</b><span>${esc(s)}</span></div>`).join('')}
       <div class="h2">Tamper analysis</div>
       <p class="tiny muted">Each runs on-device. These are hints, not proof — read them together, not alone.</p>
@@ -945,6 +1027,13 @@ async function analyzeImage(file,host,existing){const out=$('#fx-out',host);out.
     runBtn('fx-clone',async m=>{const r=cloneDetect(img);m('Copy-move / clone detection',r.canvas,`${r.count} duplicated block pair(s) — ${r.verdict}`)},true);
     runBtn('fx-hist',async m=>{const r=histogram(img);m('Histogram (RGB)',r.canvas,`Clipping: ${r.clipLow}% pure black, ${r.clipHigh}% pure white.`)});
     if(embThumb)thumbCompare(img,embThumb).then(v=>{const el=$('#fx-thumbv',out);if(v&&el)el.innerHTML=(v.dist>22?'<span class="red">':'<span>')+esc(v.verdict)+` (hash distance ${v.dist})</span>`});
+    const imgBlob=new Blob([buf],{type:file.type||'image/jpeg'});
+    $('#fx-copy',out)&&($('#fx-copy',out).onclick=async ev=>{try{await navigator.clipboard.write([new ClipboardItem({[imgBlob.type]:imgBlob})]);toast('Image copied — paste it into the search engine')}catch(e){toast('Copy not supported here — long-press the image to copy','bad')}});
+    const ris={'ris-g':'https://lens.google.com/','ris-y':'https://yandex.com/images/','ris-b':'https://www.bing.com/visualsearch','ris-t':'https://tineye.com/'};
+    Object.keys(ris).forEach(id=>{const btn=$('#'+id,out);if(btn)btn.onclick=()=>openURL(ris[id])});
+    $('#fx-chrono',out)&&($('#fx-chrono',out).onclick=()=>{let d;if(gps&&gps.date&&gps.time){const dm=gps.date.replace(/:/g,'-');d=new Date(dm+'T'+gps.time+'Z')}else if(t.DateTimeOriginal){const s=String(t.DateTimeOriginal).replace(/^(\d{4}):(\d{2}):(\d{2})/,'$1-$2-$3').replace(' ','T');d=new Date(s+(t.OffsetTimeOriginal||'Z'))}
+      if(!d||isNaN(d)){toast('No usable timestamp','bad');return}const sp=solarPosition(gps.lat,gps.lon,d);const dir=['N','NE','E','SE','S','SW','W','NW'][Math.round(sp.azimuth/45)%8];
+      modal({title:'Sun position at capture',body:`<p class="small">${gps.date&&gps.time?'Using GPS time (UTC).':'Using EXIF time (treat as approximate).'}</p><dl class="kv"><dt>Time (UTC)</dt><dd>${esc(d.toISOString().slice(0,16).replace('T',' '))}</dd><dt>Elevation</dt><dd>${sp.elevation}° ${sp.elevation<=0?'(sun below horizon)':sp.elevation<10?'(low — long shadows)':sp.elevation>60?'(high — short shadows)':''}</dd><dt>Azimuth</dt><dd>${sp.azimuth}° (from ${dir})</dd><dt>Shadows point</dt><dd>toward ${['S','SW','W','NW','N','NE','E','SE'][Math.round(sp.azimuth/45)%8]}</dd></dl><p class="tiny muted">If the photo's light and shadows don't match, the time or place is off.</p>`,buttons:[{t:'Close',v:null}]})});
     const saveImg=async()=>{const fid=existing&&existing.data.fileId||uid();await RX.putFile(fid,new Uint8Array(buf));const data={fileId:fid,thumb,dhash:dh,ahash:ah,w:dims.w,h:dims.h,bytes:file.size,make:t.Make,model:t.Model,sw:t.Software||xf.CreatorTool,taken:t.DateTimeOriginal,manScore:man.score};
       if(gps){data.gps=gps}const e=existing||addEntity('image',file.name,{source:'forensics',data});if(existing){Object.assign(existing.data,data);save()}
       if(gps){const pl=addEntity('place',`${gps.lat}, ${gps.lon}`,{from:e.id,rel:'GPS',source:'EXIF',data:{lat:gps.lat,lon:gps.lon}});}
@@ -1019,6 +1108,9 @@ function vMore(host){const c=cur();host.innerHTML=`<div class="h1">Case & Tools<
     <div class="tool" id="m-strip"><i>⌫</i><b>Metadata Stripper</b><span>Clean your own photos</span></div>
     <div class="tool" id="m-pass"><i>⚿</i><b>Passphrase Gen</b><span>Strong keys · strength meter</span></div>
     <div class="tool" id="m-search"><i>⌕</i><b>Search All Cases</b><span>Find any entity fast</span></div>
+    <div class="tool" id="m-wallet"><i>⬡</i><b>Wallet Check</b><span>Validate BTC · ETH · more</span></div>
+    <div class="tool" id="m-macip"><i>⚇</i><b>MAC / IP Finder</b><span>Vendor · your IP · resolve</span></div>
+    <div class="tool" id="m-chrono"><i>☀</i><b>Chronolocation</b><span>Sun angle from time + place</span></div>
     <div class="tool" id="m-iocexp"><i>⇪</i><b>Export IOCs</b><span>CSV · MISP · STIX</span></div>
     <div class="tool" id="m-export"><i>⤓</i><b>Backup / Vault</b><span>Encrypted export</span></div>
     <div class="tool" id="m-cases"><i>▤</i><b>Switch case</b><span>${S.cases.length} case(s)</span></div>
@@ -1043,6 +1135,9 @@ function vMore(host){const c=cur();host.innerHTML=`<div class="h1">Case & Tools<
   $('#m-iocexp',host).onclick=()=>iocExportPanel(P);
   $('#m-threat',host).onclick=()=>vThreatMap(P);
   $('#m-pattern',host).onclick=()=>vPatternMap(P);
+  $('#m-wallet',host).onclick=()=>walletPanel(P);
+  $('#m-macip',host).onclick=()=>macipPanel(P);
+  $('#m-chrono',host).onclick=()=>chronoPanel(P);
   P.scrollIntoView&&setTimeout(()=>{},0);}
 function scrollP(P){setTimeout(()=>{P.scrollIntoView({behavior:'smooth',block:'start'})},60)}
 function emailPanel(P){P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">Email Header Analyzer</div><textarea class="in" id="em-in" placeholder="Paste the full raw email headers (or the whole .eml). In most apps: Show original / View source."></textarea><div class="row mt"><button class="btn pri" id="em-go">ANALYZE</button></div><div id="em-out" class="mt"></div></div>`;scrollP(P);
@@ -1081,6 +1176,36 @@ function searchPanel(P){P.innerHTML=`<div class="card hot mt"><div class="h2" st
   $('#sr-in',P).oninput=e=>{const hits=searchAll(e.target.value);const o=$('#sr-out',P);if(!e.target.value.trim()){o.innerHTML='';return}
     o.innerHTML=hits.length?hits.map(h=>`<div class="ent" data-cid="${h.case.id}"><span class="dot" style="color:${h.type==='entity'?TYPES[h.e.type].c:'#ff8a3c'}"></span><div class="v">${esc(h.type==='entity'?h.e.value:h.ev.title)}<div class="s">${esc(h.case.name)} · ${h.type==='entity'?TYPES[h.e.type].l:'event'}</div></div></div>`).join(''):'<p class="small muted">No matches.</p>';
     $$('[data-cid]',o).forEach(el=>el.onclick=()=>{S.active=el.dataset.cid;save();nav('graph')})}}
+function walletPanel(P){P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">Crypto Wallet Check</div><input class="in" id="wl-in" placeholder="paste a wallet address" autocomplete="off" spellcheck="false"><div class="row mt"><button class="btn pri" id="wl-go">VALIDATE</button></div><div id="wl-out" class="mt tiny muted">Checks the address format and checksum offline. Supports BTC, ETH/EVM, TRON, Litecoin, Dogecoin, XRP, Solana.</div></div>`;scrollP(P);
+  const run=async()=>{const v=$('#wl-in',P).value.trim();if(!v)return;const o=$('#wl-out',P);o.innerHTML='<span class="spin"></span>';const r=await validateWallet(v);
+    o.innerHTML=`<dl class="kv"><dt>Status</dt><dd>${r.valid?'<span style="color:#7CFC9A">✓ valid</span>':'<span class="red">✗ not valid</span>'}</dd><dt>Chain</dt><dd>${esc(r.chain)}</dd><dt>Type</dt><dd>${esc(r.type)}</dd><dt>Note</dt><dd>${esc(r.note)}</dd></dl>${r.valid?`<div class="row wrap mt"><button class="btn sm" id="wl-add">+ Add to case</button><button class="btn sm" id="wl-exp">Explorer</button></div>`:''}`;
+    $('#wl-add',o)&&($('#wl-add',o).onclick=()=>{addEntity('finding',v,{source:'wallet',tags:['wallet',r.chain.split(' ')[0]],notes:r.chain+' · '+r.type});const c=cur();delete c.view._laid;toast('Added')});
+    $('#wl-exp',o)&&($('#wl-exp',o).onclick=()=>{const ch=r.chain.toLowerCase();const u=ch.includes('ethereum')?'https://etherscan.io/address/'+v:ch.includes('bitcoin')?'https://mempool.space/address/'+v:ch.includes('tron')?'https://tronscan.org/#/address/'+v:ch.includes('solana')?'https://solscan.io/account/'+v:ch.includes('xrp')?'https://xrpscan.com/account/'+v:ch.includes('doge')?'https://dogechain.info/address/'+v:ch.includes('litecoin')?'https://blockchair.com/litecoin/address/'+v:'https://blockchair.com/search?q='+v;openURL(u)})};
+  $('#wl-go',P).onclick=run;$('#wl-in',P).addEventListener('keydown',e=>{if(e.key==='Enter')run()})}
+function macipPanel(P){P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">MAC / IP Finder</div>
+  <label class="lb">MAC address → vendor</label><div class="row"><input class="in grow" id="mc-in" placeholder="AA:BB:CC:DD:EE:FF" autocomplete="off"><button class="btn" id="mc-go">LOOK UP</button></div><div id="mc-out" class="mt tiny muted">Identifies the hardware maker from the first 3 bytes (common-vendor set, offline).</div>
+  <div class="h2">Your public IP</div><button class="btn" id="ip-me">FIND MY IP</button><div id="ip-me-out" class="mt tiny muted"></div>
+  <div class="h2">Resolve a host</div><div class="row"><input class="in grow" id="ip-host" placeholder="example.com" autocomplete="off"><button class="btn" id="ip-go">RESOLVE</button></div><div id="ip-host-out" class="mt tiny muted"></div></div>`;scrollP(P);
+  $('#mc-go',P).onclick=()=>{const r=macInfo($('#mc-in',P).value);$('#mc-out',P).innerHTML=r.hex?`<dl class="kv"><dt>Valid</dt><dd>${r.valid?'yes':'partial ('+r.hex.length+' hex)'}</dd><dt>OUI</dt><dd>${esc(r.oui)}</dd><dt>Vendor</dt><dd class="red">${esc(r.vendor)}</dd><dt>Scope</dt><dd>${r.local?'locally administered (often randomised privacy MAC)':'globally unique'} · ${r.multicast?'multicast':'unicast'}</dd></dl>`:'<span class="amb">Enter at least 6 hex digits.</span>'};
+  $('#mc-in',P).addEventListener('keydown',e=>{if(e.key==='Enter')$('#mc-go',P).click()});
+  $('#ip-me',P).onclick=async()=>{const o=$('#ip-me-out',P);o.innerHTML='<span class="spin"></span>';try{const r=await fetchX('https://ipwho.is/',{},9000);const j=await r.json();if(j.success===false)throw new Error(j.message||'lookup failed');
+    o.innerHTML=`<dl class="kv"><dt>IP</dt><dd class="red mono">${esc(j.ip)}</dd><dt>Location</dt><dd>${esc([j.city,j.region,j.country].filter(Boolean).join(', '))}</dd><dt>ISP</dt><dd>${esc(j.connection&&j.connection.isp||'')}</dd><dt>ASN</dt><dd>AS${esc(j.connection&&j.connection.asn||'')} ${esc(j.connection&&j.connection.org||'')}</dd></dl><button class="btn xs mt" id="ip-add">+ Add IP to case</button>`;
+    $('#ip-add',o)&&($('#ip-add',o).onclick=()=>{addEntity('host',j.ip,{source:'my-ip',data:{geo:{country:j.country,city:j.city,isp:j.connection&&j.connection.isp}}});const c=cur();delete c.view._laid;toast('Added')})}catch(e){o.innerHTML='<span class="amb">'+esc(errMsg(e))+'</span>'}};
+  $('#ip-go',P).onclick=async()=>{const h=$('#ip-host',P).value.trim().replace(/^https?:\/\//,'').replace(/\/.*$/,'');if(!h)return;const o=$('#ip-host-out',P);o.innerHTML='<span class="spin"></span>';
+    try{const[a,aaaa]=await Promise.all([doh(h,'A').catch(()=>[]),doh(h,'AAAA').catch(()=>[])]);const ips=[...a,...aaaa].map(x=>x.data);
+    o.innerHTML=ips.length?`<div class="mono tiny">${ips.map(esc).join('<br>')}</div><button class="btn xs mt" id="ip-hadd">+ Add to case</button>`:'<span class="amb">No A/AAAA records (may be CNAME or parked).</span>';
+    $('#ip-hadd',o)&&($('#ip-hadd',o).onclick=()=>{const dm=addEntity('domain',h,{source:'resolve'});ips.forEach(ip=>addEntity('host',ip,{from:dm&&dm.id,rel:'A',source:'resolve'}));const c=cur();delete c.view._laid;toast('Added')})}catch(e){o.innerHTML='<span class="amb">'+esc(errMsg(e))+'</span>'}};
+  $('#ip-host',P).addEventListener('keydown',e=>{if(e.key==='Enter')$('#ip-go',P).click()})}
+function chronoPanel(P,pre){P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">Chronolocation</div><p class="small muted">Work out where the sun was for a given place and time. Compare it to shadows and lighting in a photo to sanity-check a claimed time or location.</p>
+  <label class="lb">Latitude</label><input class="in" id="ch-lat" placeholder="33.6844" value="${pre&&pre.lat!=null?pre.lat:''}">
+  <label class="lb">Longitude</label><input class="in" id="ch-lon" placeholder="73.0479" value="${pre&&pre.lon!=null?pre.lon:''}">
+  <label class="lb">Date & time (UTC)</label><input class="in" id="ch-dt" type="datetime-local" value="${pre&&pre.dt||''}">
+  <div class="row mt"><button class="btn pri" id="ch-go">COMPUTE SUN</button></div><div id="ch-out" class="mt"></div></div>`;scrollP(P);
+  $('#ch-go',P).onclick=()=>{const lat=parseFloat($('#ch-lat',P).value),lon=parseFloat($('#ch-lon',P).value),dtv=$('#ch-dt',P).value;
+    if(isNaN(lat)||isNaN(lon)||!dtv){$('#ch-out',P).innerHTML='<span class="amb">Enter latitude, longitude and a time.</span>';return}
+    const d=new Date(dtv+'Z');const s=solarPosition(lat,lon,d);const dir=['N','NE','E','SE','S','SW','W','NW'][Math.round(s.azimuth/45)%8];
+    $('#ch-out',P).innerHTML=`<dl class="kv"><dt>Sun elevation</dt><dd>${s.elevation}° ${s.elevation<=0?'<span class="red">(below horizon — night/twilight)</span>':s.elevation<10?'(low — long shadows, near sunrise/sunset)':s.elevation>60?'(high — short shadows, midday)':'(mid)'}</dd><dt>Sun azimuth</dt><dd>${s.azimuth}° (from ${dir})</dd><dt>Shadows point</dt><dd>toward ${['S','SW','W','NW','N','NE','E','SE'][Math.round(s.azimuth/45)%8]}</dd></dl>
+    <p class="tiny muted mt">If the photo's shadows or sun position don't match this, the stated time or place is wrong. Daylight here means the sun is above the horizon.</p>`}}
 function iocExportPanel(P){P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">Export IOCs</div><p class="small muted">Export this case's indicators (emails, domains, IPs, URLs) for other tools.</p><div class="row wrap mt"><button class="btn" data-f="csv">CSV</button><button class="btn" data-f="misp">MISP JSON</button><button class="btn" data-f="stix">STIX 2.1</button></div></div>`;scrollP(P);
   $$('[data-f]',P).forEach(b=>b.onclick=()=>{const r=exportIOCs(b.dataset.f);if(!r){toast('Nothing to export','bad');return}download(cur().name.replace(/\W+/g,'_')+'_'+r.name,r.data,r.mime);toast('Exported '+r.name)})}
 function phonePanel(P){P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">Phone Analyzer</div><div class="row"><input class="in grow" id="ph-in" placeholder="03XX XXXXXXX or +CC..." inputmode="tel"><button class="btn pri" id="ph-go">PARSE</button></div><div id="ph-out" class="mt"></div></div>`;
