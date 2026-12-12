@@ -1218,6 +1218,7 @@ function vMore(host){const c=cur();host.innerHTML=`<div class="h1">Case & Tools<
     <div class="tool" id="m-macip"><i>⚇</i><b>MAC / IP Finder</b><span>Vendor · your IP · resolve</span></div>
     <div class="tool" id="m-chrono"><i>☀</i><b>Chronolocation</b><span>Sun angle from time + place</span></div>
     <div class="tool" id="m-qr"><i>▦</i><b>QR Generator</b><span>Link · WiFi · contact · more</span></div>
+    <div class="tool" id="m-foot"><i>⦿</i><b>My Footprint</b><span>Find & remove your exposure</span></div>
     <div class="tool" id="m-iocexp"><i>⇪</i><b>Export IOCs</b><span>CSV · MISP · STIX</span></div>
     <div class="tool" id="m-export"><i>⤓</i><b>Backup / Vault</b><span>Encrypted export</span></div>
     <div class="tool" id="m-cases"><i>▤</i><b>Switch case</b><span>${S.cases.length} case(s)</span></div>
@@ -1246,6 +1247,7 @@ function vMore(host){const c=cur();host.innerHTML=`<div class="h1">Case & Tools<
   $('#m-macip',host).onclick=()=>macipPanel(P);
   $('#m-chrono',host).onclick=()=>chronoPanel(P);
   $('#m-qr',host).onclick=()=>qrPanel(P);
+  $('#m-foot',host).onclick=()=>footprintPanel(P);
   P.scrollIntoView&&setTimeout(()=>{},0);}
 function scrollP(P){setTimeout(()=>{P.scrollIntoView({behavior:'smooth',block:'start'})},60)}
 function emailPanel(P){P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">Email Header Analyzer</div><textarea class="in" id="em-in" placeholder="Paste the full raw email headers (or the whole .eml). In most apps: Show original / View source."></textarea><div class="row mt"><button class="btn pri" id="em-go">ANALYZE</button></div><div id="em-out" class="mt"></div></div>`;scrollP(P);
@@ -1314,6 +1316,64 @@ function chronoPanel(P,pre){P.innerHTML=`<div class="card hot mt"><div class="h2
     const d=new Date(dtv+'Z');const s=solarPosition(lat,lon,d);const dir=['N','NE','E','SE','S','SW','W','NW'][Math.round(s.azimuth/45)%8];
     $('#ch-out',P).innerHTML=`<dl class="kv"><dt>Sun elevation</dt><dd>${s.elevation}° ${s.elevation<=0?'<span class="red">(below horizon — night/twilight)</span>':s.elevation<10?'(low — long shadows, near sunrise/sunset)':s.elevation>60?'(high — short shadows, midday)':'(mid)'}</dd><dt>Sun azimuth</dt><dd>${s.azimuth}° (from ${dir})</dd><dt>Shadows point</dt><dd>toward ${['S','SW','W','NW','N','NE','E','SE'][Math.round(s.azimuth/45)%8]}</dd></dl>
     <p class="tiny muted mt">If the photo's shadows or sun position don't match this, the stated time or place is wrong. Daylight here means the sun is above the horizon.</p>`}}
+const BROKERS=[
+  ['Spokeo','https://www.spokeo.com/optout'],['Whitepages','https://www.whitepages.com/suppression-requests'],
+  ['BeenVerified','https://www.beenverified.com/app/optout/search'],['Intelius','https://www.intelius.com/opt-out/'],
+  ['TruePeopleSearch','https://www.truepeoplesearch.com/removal'],['FastPeopleSearch','https://www.fastpeoplesearch.com/removal'],
+  ['PeopleFinders','https://www.peoplefinders.com/opt-out'],['MyLife','https://www.mylife.com/ccpa/index.pubview'],
+  ['Radaris','https://radaris.com/control/privacy'],['PeekYou','https://www.peekyou.com/about/contact/optout/'],
+  ['Nuwber','https://nuwber.com/removal/link'],['USPhoneBook','https://www.usphonebook.com/opt-out'],
+  ['InstantCheckmate','https://www.instantcheckmate.com/opt-out/'],['Pipl','https://pipl.com/personal-information-removal-request']];
+function footprintPanel(P){const c=cur();const fp=c._footprint||(c._footprint={name:'',handles:'',email:'',phone:'',city:'',status:{}});
+  const eng=ENGINES[S.settings.engine]||ENGINES.google;
+  P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">My Footprint — find & remove</div>
+   <p class="small muted">Audit what's exposed about <b>you</b> and get the links to take it down. Enter your own details.</p>
+   <label class="lb">Your full name</label><input class="in" id="fp-name" value="${esc(fp.name)}" placeholder="First Last" autocomplete="off">
+   <label class="lb">Usernames / handles (comma separated)</label><input class="in" id="fp-handles" value="${esc(fp.handles)}" autocomplete="off">
+   <label class="lb">Email</label><input class="in" id="fp-email" value="${esc(fp.email)}" autocomplete="off">
+   <label class="lb">Phone</label><input class="in" id="fp-phone" value="${esc(fp.phone)}" autocomplete="off">
+   <label class="lb">City / country (optional)</label><input class="in" id="fp-city" value="${esc(fp.city)}" autocomplete="off">
+   <div class="row mt"><button class="btn pri" id="fp-go">BUILD MY AUDIT</button></div></div>
+   <div id="fp-out"></div>`;scrollP(P);
+  const save2=()=>{Object.assign(fp,{name:$('#fp-name',P).value.trim(),handles:$('#fp-handles',P).value.trim(),email:$('#fp-email',P).value.trim(),phone:$('#fp-phone',P).value.trim(),city:$('#fp-city',P).value.trim()});save()};
+  $('#fp-go',P).onclick=()=>{save2();const name=fp.name,q=E('"'+name+'"'),handles=fp.handles.split(',').map(x=>x.trim().replace(/^@/,'')).filter(Boolean);
+    const S2=u=>eng.u+E(u);
+    const discovery=[];
+    if(name){discovery.push(['Your name',S2(`"${name}"`)]);if(fp.city)discovery.push(['Name + city',S2(`"${name}" "${fp.city}"`)]);discovery.push(['Name in documents',S2(`"${name}" (filetype:pdf OR filetype:docx OR filetype:xlsx)`)]);discovery.push(['Name on people-search',S2(`"${name}" (site:spokeo.com OR site:whitepages.com OR site:mylife.com OR site:radaris.com OR site:beenverified.com)`)])}
+    if(fp.email){discovery.push(['Your email',S2(`"${fp.email}"`)]);discovery.push(['Email on pastes',S2(`"${fp.email}" (site:pastebin.com OR site:rentry.co OR site:justpaste.it)`)])}
+    if(fp.phone){const p=parsePhone(fp.phone,S.settings.defaultCC);const vs=p&&p.variants?p.variants.slice(0,4):[fp.phone];discovery.push(['Your phone',S2(vs.map(v=>`"${v}"`).join(' OR '))])}
+    handles.forEach(h=>discovery.push(['@'+h+' across social',S2(`"${h}" (site:instagram.com OR site:x.com OR site:facebook.com OR site:tiktok.com OR site:linkedin.com OR site:reddit.com)`)]));
+    const platforms=[['Instagram','https://www.instagram.com/{h}/'],['Facebook','https://www.facebook.com/{h}'],['X','https://x.com/{h}'],['TikTok','https://www.tiktok.com/@{h}'],['LinkedIn','https://www.linkedin.com/in/{h}'],['GitHub','https://github.com/{h}']];
+    const out=$('#fp-out',P);
+    out.innerHTML=`
+    <div class="h2">1 · Find where you appear</div>
+    <p class="tiny muted">Tap each to search. Note what shows up, then use the removal links below.</p>
+    ${discovery.map(d=>`<div class="dork"><div class="meta"><span>${esc(d[0])}</span></div><div class="row"><button class="btn xs" data-open="${esc(d[1])}">SEARCH ▸</button></div></div>`).join('')||'<p class="small muted">Enter at least your name.</p>'}
+    ${handles.length?`<div class="h2">2 · Check your own profiles</div><p class="tiny muted">Open to confirm they're yours, spot impersonators, and tighten privacy.</p>
+      ${handles.map(h=>`<div class="tiny mt mono-break">@${esc(h)}: ${platforms.map(p=>`<a href="#" data-open="${esc(p[1].replace('{h}',encodeURIComponent(h)))}">${esc(p[0])}</a>`).join(' · ')}</div>`).join('')}`:''}
+    <div class="h2">3 · Remove yourself from data brokers</div>
+    <p class="tiny muted">Each has an opt-out page. Request removal, then mark it here. Removals can take days to weeks.</p>
+    ${BROKERS.map((b,i)=>{const st=fp.status[b[0]]||'';return`<div class="mit" style="align-items:center"><b style="width:auto"><input type="checkbox" data-brk="${esc(b[0])}" ${st==='done'?'checked':''}></b><span class="grow">${esc(b[0])} ${st==='done'?'<span class="tiny" style="color:#7CFC9A">removed</span>':''}</span><button class="btn xs" data-open="${esc(b[1])}">OPT OUT ▸</button></div>`}).join('')}
+    <div class="h2">4 · Takedown & breach tools</div>
+    <div class="row wrap">
+      <button class="btn sm" data-open="https://haveibeenpwned.com/">Breach check (email)</button>
+      <button class="btn sm" data-open="https://myactivity.google.com/results-about-you">Google: Results about you</button>
+      <button class="btn sm" data-open="https://search.google.com/search-console/remove-outdated-content">Google: remove outdated</button>
+      <button class="btn sm" data-open="https://www.bing.com/webmasters/tools/contentremoval">Bing content removal</button>
+    </div>
+    <div class="h2">5 · Lock down checklist</div>
+    <div class="small" style="color:#d8c8c8;line-height:1.6">
+      ▸ Set social profiles to private, hide friend/follower lists<br>
+      ▸ Delete old accounts you no longer use<br>
+      ▸ Turn on app-based MFA everywhere; add a carrier SIM PIN<br>
+      ▸ Rotate any password found in a breach<br>
+      ▸ Strip EXIF/GPS from photos before posting — use the Metadata Stripper in this app<br>
+      ▸ Remove your home, car plate and routine from public posts
+    </div>
+    <div class="mt"><button class="btn sm" id="fp-report">Add footprint summary to report</button></div>`;
+    out.addEventListener('click',ev=>{const o=ev.target.closest('[data-open]');if(o){ev.preventDefault();openURL(o.dataset.open)}});
+    $$('[data-brk]',out).forEach(ck=>ck.onchange=()=>{fp.status[ck.dataset.brk]=ck.checked?'done':'';flush();const done=Object.values(fp.status).filter(x=>x==='done').length;toast(done+' of '+BROKERS.length+' marked removed')});
+    $('#fp-report',out)&&($('#fp-report',out).onclick=()=>{const done=BROKERS.filter(b=>fp.status[b[0]]==='done').map(b=>b[0]);addEntity('finding',`Footprint audit: ${done.length}/${BROKERS.length} brokers cleared`,{source:'footprint',notes:done.join(', '),tags:['footprint']});toast('Added to case')})}}
 function qrPanel(P){const kinds=[['url','Website / link'],['text','Plain text'],['wifi','WiFi network'],['vcard','Contact card'],['email','Email'],['tel','Phone call'],['sms','SMS message'],['geo','Map location'],['app','App / deep link']];
   const fields={url:[['url','URL','example.com']],text:[['text','Text','']],wifi:[['ssid','Network name',''],['pass','Password',''],['enc','Security (WPA/WEP/nopass)','WPA']],vcard:[['first','First name',''],['last','Last name',''],['org','Organisation',''],['tel','Phone',''],['email','Email',''],['url','Website','']],email:[['email','To',''],['subject','Subject','']],tel:[['tel','Number','']],sms:[['tel','Number',''],['text','Message','']],geo:[['lat','Latitude',''],['lon','Longitude','']],app:[['scheme','URL scheme','myapp://open or https://…']]};
   P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">QR Generator</div>
