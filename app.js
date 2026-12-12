@@ -1,0 +1,700 @@
+(()=>{'use strict';
+/* ================= DARK RAPTOR :: core =================
+   Scope: infrastructure + file/metadata link analysis.
+   No automated person-pivot transforms. Everything on-device.      */
+const RX=window.RX;
+let S=(window.RAPTOR_BOOT||{}).state; delete window.RAPTOR_BOOT;
+if(!S||!RX){document.body.innerHTML='<p style="padding:30px;color:#f2e6e6;font-family:monospace">Boot error. Reload the app.</p>';return}
+S.settings=Object.assign({autolock:30,idle:10,sd:false,defaultCC:'92',engine:'google',analyst:''},S.settings||{});
+S.cases=S.cases||[];S.active=S.active||null;
+for(const c of S.cases){c.entities=c.entities||[];c.links=c.links||[];c.events=c.events||[];c.log=c.log||[];c.view=c.view||{}}
+
+const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>[...r.querySelectorAll(s)];
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+const now=()=>new Date().toISOString();
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const hashStr=s=>{let h=5381;for(let i=0;i<s.length;i++)h=((h<<5)+h+s.charCodeAt(i))|0;return(h>>>0).toString(36)};
+const enc=new TextEncoder();
+const hex=buf=>[...new Uint8Array(buf)].map(b=>b.toString(16).padStart(2,'0')).join('');
+const sha=async(alg,data)=>hex(await crypto.subtle.digest(alg,typeof data==='string'?enc.encode(data):data));
+const E=encodeURIComponent;
+const fmtDT=iso=>{if(!iso)return'';const d=new Date(iso);if(isNaN(d))return String(iso);const p=n=>String(n).padStart(2,'0');return`${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`};
+const fmtD=iso=>fmtDT(iso).slice(0,10);
+const openURL=u=>{const w=window.open(u,'_blank','noopener,noreferrer');if(!w)location.href=u};
+const copy=async t=>{try{await navigator.clipboard.writeText(t);toast('Copied')}catch(e){const ta=document.createElement('textarea');ta.value=t;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();try{document.execCommand('copy');toast('Copied')}catch(_){toast('Copy failed','bad')}ta.remove()}};
+const download=(name,data,type='application/octet-stream')=>{const b=data instanceof Blob?data:new Blob([data],{type});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},5000)};
+function fetchX(url,opt={},ms=14000){const ac=new AbortController();const t=setTimeout(()=>ac.abort(),ms);
+  return fetch(url,Object.assign({signal:ac.signal,referrerPolicy:'no-referrer',credentials:'omit',cache:'no-store'},opt)).finally(()=>clearTimeout(t))}
+const errMsg=e=>e&&e.name==='AbortError'?'timed out':(e&&/Failed to fetch|NetworkError|load failed/i.test(e.message||''))?'blocked by site (CORS) or offline':String(e&&e.message||e);
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+
+/* ---------- persistence ---------- */
+let saveT=0;
+const save=()=>{clearTimeout(saveT);saveT=setTimeout(()=>RX.saveState(S).catch(e=>toast('Save failed: '+e.message,'bad')),300)};
+const flush=async()=>{clearTimeout(saveT);try{await RX.saveState(S)}catch(e){}};
+addEventListener('pagehide',()=>{RX.saveState(S).catch(()=>{})});
+addEventListener('visibilitychange',()=>{if(document.hidden)flush()});
+
+/* ---------- toast / modal ---------- */
+function toast(m,kind='',ms=2800){let w=$('#toasts');if(!w){w=document.createElement('div');w.id='toasts';document.body.appendChild(w)}
+  const t=document.createElement('div');t.className='toast '+kind;t.textContent=m;w.appendChild(t);setTimeout(()=>{t.style.opacity='0';setTimeout(()=>t.remove(),250)},ms)}
+function modal({title='',body='',buttons=[{t:'Close',v:null}],onOpen}={}){return new Promise(res=>{
+  const bk=document.createElement('div');bk.className='mback';
+  bk.innerHTML=`<div class="modal" role="dialog" aria-modal="true"><h3>${esc(title)}</h3><div class="mbody">${body}</div><div class="mbtns">${buttons.map((b,i)=>`<button class="btn ${b.cls||''}" data-i="${i}">${esc(b.t)}</button>`).join('')}</div></div>`;
+  const close=v=>{const data={};$$('[name]',bk).forEach(el=>{data[el.name]=el.type==='checkbox'?el.checked:el.value});bk.remove();res({v,data})};
+  bk.addEventListener('click',e=>{if(e.target===bk)close(null);const b=e.target.closest('.mbtns [data-i]');if(b)close(buttons[+b.dataset.i].v)});
+  bk.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.tagName==='INPUT'){e.preventDefault();const i=buttons.findIndex(b=>/pri/.test(b.cls||''));if(i>=0)close(buttons[i].v)}if(e.key==='Escape')close(null)});
+  document.body.appendChild(bk);const f=$('input,select,textarea',bk);if(f)setTimeout(()=>f.focus(),60);if(onOpen)onOpen(bk,close)})}
+async function ask(title,label,def='',type='text',ph=''){const r=await modal({title,body:`<label class="lb">${esc(label)}</label><input class="in" name="x" type="${type}" value="${esc(def)}" placeholder="${esc(ph)}" autocomplete="off" spellcheck="false" autocapitalize="off">`,buttons:[{t:'Cancel',v:false},{t:'OK',v:true,cls:'pri'}]});return r.v?r.data.x.trim():null}
+async function confirmBox(title,msg,danger){const r=await modal({title,body:`<p class="small">${msg}</p>`,buttons:[{t:'Cancel',v:false},{t:danger?'Confirm':'OK',v:true,cls:danger?'pri bad':'pri'}]});return!!r.v}
+
+/* ---------- entities ---------- */
+const TYPES={
+  domain:{c:'#9d8cff',l:'Domain',i:'◈'},host:{c:'#4dd0e1',l:'Host / IP',i:'▣'},subdomain:{c:'#7c6cff',l:'Subdomain',i:'◇'},
+  url:{c:'#ff4fd8',l:'URL / Page',i:'∞'},email:{c:'#ffd23f',l:'Email',i:'@'},phone:{c:'#22e3ff',l:'Phone',i:'☏'},
+  image:{c:'#9cff57',l:'Image',i:'▤'},place:{c:'#f5f5f5',l:'Place',i:'⌖'},finding:{c:'#ff8a3c',l:'Finding',i:'!'},
+  dns:{c:'#8aa0ff',l:'DNS Record',i:'↳'},cert:{c:'#c0a060',l:'Certificate',i:'✶'},note:{c:'#a89494',l:'Note',i:'•'}};
+function norm(type,v){v=String(v==null?'':v).trim();
+  if(type==='email')v=v.toLowerCase();
+  if(type==='domain'||type==='subdomain')v=v.toLowerCase().replace(/^https?:\/\//,'').replace(/[\/?#].*$/,'').replace(/^www\./,'').replace(/\.$/,'');
+  if(type==='phone')v=v.replace(/[^\d+]/g,'');
+  if(type==='url')v=v.replace(/\/+$/,'');
+  if(type==='host')v=v.trim();
+  return v}
+function log(c,m,s){c.log.unshift({t:now(),m,s:s||''});if(c.log.length>800)c.log.length=800}
+function addEntity(type,value,o={}){const c=cur();if(!c||!TYPES[type])return null;const v=norm(type,value);if(!v)return null;
+  let e=c.entities.find(x=>x.type===type&&norm(type,x.value)===v);const isNew=!e;
+  if(!e){e={id:uid(),type,value:['phone','email','domain','subdomain','url'].includes(type)?v:String(value).trim(),label:o.label||'',source:o.source||'manual',tags:o.tags||[],data:o.data||{},notes:o.notes||'',created:now()};
+    c.entities.push(e);log(c,`+ ${TYPES[type].l}: ${e.value}`,o.source)}
+  else{if(o.data)e.data=Object.assign(e.data||{},o.data);if(o.tags)e.tags=[...new Set([...(e.tags||[]),...o.tags])];if(o.label&&!e.label)e.label=o.label;if(o.notes&&!e.notes)e.notes=o.notes}
+  if(o.from&&o.from!==e.id)link(o.from,e.id,o.rel||'');
+  save();return isNew?e:(e._existing=true,e)}
+function link(a,b,label=''){const c=cur();if(!c||a===b)return;if(c.links.some(l=>(l.a===a&&l.b===b)||(l.a===b&&l.b===a)))return;c.links.push({id:uid(),a,b,label});save()}
+async function removeEntity(id){const c=cur();if(!c)return;const e=c.entities.find(x=>x.id===id);if(!e)return;
+  if(e.type==='image'&&e.data&&e.data.fileId)await RX.delFile(e.data.fileId).catch(()=>{});
+  c.entities=c.entities.filter(x=>x.id!==id);c.links=c.links.filter(l=>l.a!==id&&l.b!==id);delete(c.view||{})[id];log(c,`- ${TYPES[e.type].l}: ${e.value}`);save()}
+function addEvent(date,title,detail='',src='manual',entity=null){const c=cur();if(!c||!date)return;const key=hashStr(date+title+(entity||''));if(c.events.some(x=>x.key===key))return;c.events.push({id:uid(),key,date,title,detail,src,entity});save()}
+const cur=()=>S.cases.find(c=>c.id===S.active)||null;
+const ents=(t,c=cur())=>c?c.entities.filter(e=>e.type===t):[];
+function newCase(name){const c={id:uid(),name:name||'Untitled case',created:now(),entities:[],links:[],events:[],log:[],view:{}};S.cases.push(c);S.active=c.id;log(c,'Case created');save();return c}
+/* ================= transforms (infrastructure + files) ================= */
+
+/* ---------- DNS over HTTPS ---------- */
+async function doh(name,type){
+  let r;try{r=await fetchX(`https://cloudflare-dns.com/dns-query?name=${E(name)}&type=${type}`,{headers:{accept:'application/dns-json'}},10000)}
+  catch(e){r=await fetchX(`https://dns.google/resolve?name=${E(name)}&type=${type}`,{headers:{accept:'application/dns-json'}},10000)}
+  if(!r.ok)throw new Error('DNS HTTP '+r.status);const j=await r.json();
+  return(j.Answer||[]).map(a=>({type:a.type,data:String(a.data).replace(/^"|"$/g,'').replace(/" "/g,'')}))}
+const RRTYPE={1:'A',28:'AAAA',5:'CNAME',15:'MX',2:'NS',16:'TXT',6:'SOA',257:'CAA',33:'SRV',99:'SPF'};
+
+const MXP=[[/google(mail)?\.com|googlemail|aspmx/i,'Google Workspace'],[/outlook\.com|protection\.outlook|office365|microsoft/i,'Microsoft 365'],[/zoho/i,'Zoho Mail'],[/protonmail|proton\.ch|protonmail\.ch/i,'Proton Mail'],[/yandex/i,'Yandex 360'],[/secureserver\.net/i,'GoDaddy'],[/mimecast/i,'Mimecast gateway'],[/pphosted|proofpoint/i,'Proofpoint gateway'],[/barracuda/i,'Barracuda'],[/mailgun/i,'Mailgun'],[/sendgrid/i,'SendGrid'],[/icloud|me\.com|mail\.me/i,'iCloud+'],[/titan\.email/i,'Titan Mail'],[/hostinger/i,'Hostinger'],[/messagelabs|symantec/i,'Broadcom/Symantec'],[/emailsrvr|rackspace/i,'Rackspace'],[/yahoodns|yahoo/i,'Yahoo'],[/cpanel|hostgator|bluehost|namecheap|privateemail/i,'Shared cPanel host']];
+const NSP=[[/cloudflare/i,'Cloudflare'],[/awsdns/i,'AWS Route 53'],[/domaincontrol/i,'GoDaddy'],[/azure-dns/i,'Azure DNS'],[/googledomains|ns-cloud|google\.com/i,'Google Cloud DNS'],[/registrar-servers|namecheap/i,'Namecheap'],[/hostinger|dns-parking/i,'Hostinger'],[/nsone|ns1/i,'NS1'],[/digitalocean/i,'DigitalOcean'],[/vercel/i,'Vercel'],[/netlify/i,'Netlify'],[/wixdns/i,'Wix'],[/squarespace/i,'Squarespace'],[/bluehost/i,'Bluehost'],[/hostgator/i,'HostGator'],[/pknic/i,'PKNIC'],[/name\.com/i,'Name.com'],[/dnsmadeeasy/i,'DNS Made Easy']];
+const TXTV=[[/^google-site-verification/i,'Google'],[/^MS=/i,'Microsoft 365'],[/^facebook-domain-verification/i,'Meta / Facebook'],[/^atlassian-domain-verification/i,'Atlassian'],[/^apple-domain-verification/i,'Apple'],[/^docusign/i,'DocuSign'],[/^adobe-idp-site-verification|^adobe-sign/i,'Adobe'],[/^stripe-verification/i,'Stripe'],[/^zoom/i,'Zoom'],[/^hubspot/i,'HubSpot'],[/^slack-domain-verification/i,'Slack'],[/^amazonses/i,'Amazon SES'],[/^mailchimp|^mc-/i,'Mailchimp'],[/^sendinblue|^brevo/i,'Brevo'],[/^dropbox-domain-verification/i,'Dropbox'],[/^zoho-verification/i,'Zoho'],[/^yandex-verification/i,'Yandex'],[/^cisco-ci-domain-verification/i,'Cisco Webex'],[/^notion/i,'Notion'],[/^openai-domain-verification/i,'OpenAI'],[/^canva-site-verification/i,'Canva'],[/^shopify/i,'Shopify'],[/^github-verification|_github-challenge/i,'GitHub'],[/^onetrust/i,'OneTrust'],[/^knowbe4/i,'KnowBe4 (phishing training)'],[/^klaviyo/i,'Klaviyo'],[/^ahrefs-site-verification/i,'Ahrefs'],[/^detectify/i,'Detectify'],[/^loaderio/i,'Loader.io'],[/^status-page-domain-verification/i,'Statuspage']];
+
+async function domainIntel(d,onStep){
+  const out={domain:d,errors:[],records:{}};
+  const step=async(k,ty,fn)=>{try{out.records[ty]=await fn()}catch(e){out.errors.push(ty+': '+errMsg(e))}onStep&&onStep(k)};
+  await Promise.all([
+    step('a','A',()=>doh(d,'A')),step('aaaa','AAAA',()=>doh(d,'AAAA')),step('mx','MX',()=>doh(d,'MX')),
+    step('ns','NS',()=>doh(d,'NS')),step('txt','TXT',()=>doh(d,'TXT')),step('soa','SOA',()=>doh(d,'SOA')),
+    step('caa','CAA',()=>doh(d,'CAA')),step('dmarc','DMARC',()=>doh('_dmarc.'+d,'TXT'))
+  ]);
+  const get=t=>(out.records[t]||[]).map(x=>x.data);
+  out.a=get('A');out.aaaa=get('AAAA');out.mx=get('MX').map(x=>x.replace(/^\d+\s+/,'').replace(/\.$/,''));out.ns=get('NS').map(x=>x.replace(/\.$/,''));
+  out.txt=get('TXT');out.caa=get('CAA');out.soa=get('SOA')[0]||'';
+  /* DKIM common selectors */
+  out.dkim=[];const sels=['google','default','selector1','selector2','k1','k2','s1','s2','mail','dkim','zoho','mxvault','smtp','key1','dkim'];
+  await Promise.all(sels.map(async s=>{try{const r=await doh(s+'._domainkey.'+d,'TXT');if(r.some(x=>/(^|;)\s*(v=DKIM1|k=|p=[A-Za-z0-9+/])/i.test(x.data)))out.dkim.push(s)}catch(_){}}));
+  onStep&&onStep('dkim');
+  const mxs=out.mx.join(' ');out.mailProvider=(MXP.find(p=>p[0].test(mxs))||[])[1]||(out.mx.length?'Self-hosted / other':'No MX — cannot receive mail');
+  const nss=out.ns.join(' ');out.dnsHost=(NSP.find(p=>p[0].test(nss))||[])[1]||(out.ns.length?'Other / registrar DNS':'Unknown');
+  out.spf=out.txt.find(t=>/^v=spf1/i.test(t))||'';
+  out.saas=[...new Set(out.txt.map(t=>(TXTV.find(p=>p[0].test(t))||[])[1]).filter(Boolean))];
+  out.dmarcRec=get('DMARC').find(t=>/^v=DMARC1/i.test(t))||'';
+  out.dmarcPolicy=((out.dmarcRec.match(/[;\s]p=(\w+)/i)||[])[1]||'').toLowerCase();
+  /* posture scoring (infrastructure hardening, not attack planning) */
+  let risk=0;const why=[],good=[];
+  if(!out.spf){risk+=2;why.push('No SPF record — mail can be forged')}
+  else if(/\+all/.test(out.spf)){risk+=3;why.push('SPF +all — anyone may send as this domain')}
+  else if(/\?all/.test(out.spf)){risk+=1;why.push('SPF ?all (neutral)')}
+  else{good.push(/-all/.test(out.spf)?'SPF hardfail (-all)':'SPF present (~all)')}
+  if(!out.dmarcRec){risk+=3;why.push('No DMARC — no spoofing enforcement')}
+  else if(out.dmarcPolicy==='none'){risk+=2;why.push('DMARC p=none (monitor only)')}
+  else if(out.dmarcPolicy==='quarantine'){good.push('DMARC quarantine')}
+  else if(out.dmarcPolicy==='reject'){good.push('DMARC reject (strong)')}
+  if(!out.dkim.length)why.push('No DKIM on common selectors (may use a custom one)');else good.push('DKIM selector(s): '+out.dkim.join(', '));
+  if(!out.caa.length)why.push('No CAA — any CA may issue certificates');else good.push('CAA set');
+  out.postureScore=clamp(risk,0,5);out.postureLabel=['HARDENED','GOOD','FAIR','WEAK','WEAK','EXPOSED'][out.postureScore];out.postureWhy=why;out.postureGood=good;
+  /* RDAP */
+  try{const r=await fetchX(`https://rdap.org/domain/${E(d)}`,{},13000);if(r.ok){const j=await r.json();const ev={};(j.events||[]).forEach(e=>ev[e.eventAction]=e.eventDate);
+    let regName='';try{const reg=(j.entities||[]).find(e=>(e.roles||[]).includes('registrar'));regName=reg.vcardArray[1].find(v=>v[0]==='fn')[3]}catch(_){}
+    out.rdap={created:ev.registration,updated:ev['last changed'],expires:ev.expiration,registrar:regName,status:(j.status||[]).join(', ')}}else out.errors.push('rdap: HTTP '+r.status)}
+  catch(e){out.errors.push('rdap: '+errMsg(e))}onStep&&onStep('rdap');
+  return out}
+
+/* ---------- certificate transparency -> subdomains ---------- */
+async function certSubs(d,onStep){const out={domain:d,subs:[],certs:[],errors:[]};
+  try{const r=await fetchX(`https://crt.sh/?q=${E('%.'+d)}&output=json`,{},28000);
+    if(r.ok){const j=await r.json();const set=new Set();const certs=[];
+      j.forEach(x=>{String(x.name_value||'').split('\n').forEach(n=>{n=n.trim().toLowerCase().replace(/^\*\./,'');if(n.endsWith(d)&&/^[a-z0-9.-]+$/.test(n))set.add(n)});
+        certs.push({issuer:(x.issuer_name||'').replace(/.*O=/,'').split(',')[0],from:x.not_before,to:x.not_after,name:x.common_name})});
+      out.subs=[...set].sort();out.certs=certs.slice(0,40)}
+    else out.errors.push('crt.sh HTTP '+r.status)}
+  catch(e){out.errors.push('crt.sh: '+errMsg(e))}onStep&&onStep();return out}
+
+/* ---------- host / IP ---------- */
+async function hostIntel(ip){const out={ip,errors:[]};
+  try{const r=await fetchX(`https://rdap.org/ip/${E(ip)}`,{},12000);if(r.ok){const j=await r.json();out.net={name:j.name,handle:j.handle,country:j.country,type:j.type,
+    range:(j.startAddress&&j.endAddress)?j.startAddress+' – '+j.endAddress:'',cidr:(j.cidr0_cidrs||[]).map(c=>c.v4prefix?c.v4prefix+'/'+c.length:c.v6prefix+'/'+c.length).join(', ')};
+    const org=(j.entities||[]).find(e=>(e.roles||[]).includes('registrant')||(e.roles||[]).includes('administrative'));try{out.net.org=org.vcardArray[1].find(v=>v[0]==='fn')[3]}catch(_){}}else out.errors.push('rdap HTTP '+r.status)}
+  catch(e){out.errors.push('rdap: '+errMsg(e))}
+  try{const r=await fetchX(`https://dns.google/resolve?name=${E(ip.split('.').reverse().join('.')+'.in-addr.arpa')}&type=PTR`,{headers:{accept:'application/dns-json'}},9000);if(r.ok){const j=await r.json();out.ptr=(j.Answer||[]).map(a=>a.data.replace(/\.$/,''))}}catch(e){}
+  return out}
+
+/* ---------- breach check (k-anonymity, offline-safe) ---------- */
+async function pwnedPassword(pw){const h=(await sha('SHA-1',pw)).toUpperCase();const r=await fetchX(`https://api.pwnedpasswords.com/range/${h.slice(0,5)}`,{headers:{'Add-Padding':'true'}});if(!r.ok)throw new Error('HTTP '+r.status);const t=await r.text();const suf=h.slice(5);const line=t.split('\n').find(l=>l.slice(0,35)===suf);return line?parseInt(line.split(':')[1],10):0}
+
+/* ---------- gravatar (avatar presence for an email) ---------- */
+function probeImage(url,ms=9000){return new Promise(res=>{const im=new Image();im.referrerPolicy='no-referrer';const t=setTimeout(()=>{res(false)},ms);im.onload=()=>{clearTimeout(t);res(im.naturalWidth>1)};im.onerror=()=>{clearTimeout(t);res(false)};im.src=url})}
+async function emailFootprint(email){const out={email};const mdHex=await sha('SHA-256',email.trim().toLowerCase());
+  const url=`https://gravatar.com/avatar/${mdHex}?d=404&s=256`;out.gravatar=await probeImage(url);out.gravatarImg=url;out.gravatarProfile=`https://gravatar.com/${mdHex}`;
+  out.domain=email.split('@')[1]||'';return out}
+
+/* ---------- Wayback / archive (a page or domain's history) ---------- */
+async function wayback(url){const out={url,errors:[],caps:[]};
+  try{const r=await fetchX(`https://archive.org/wayback/available?url=${E(url)}`,{},10000);const j=await r.json();out.closest=j.archived_snapshots&&j.archived_snapshots.closest}catch(e){out.errors.push('available: '+errMsg(e))}
+  try{const r=await fetchX(`https://web.archive.org/cdx/search/cdx?url=${E(url)}&output=json&fl=timestamp,statuscode,original&collapse=timestamp:6&limit=400`,{},22000);
+    if(r.ok){const j=await r.json();out.caps=j.slice(1).map(x=>({ts:x[0],st:x[1],url:x[2]}))}else out.errors.push('cdx: HTTP '+r.status)}
+  catch(e){out.errors.push('cdx: '+errMsg(e))}return out}
+const tsISO=ts=>ts?`${ts.slice(0,4)}-${ts.slice(4,6)}-${ts.slice(6,8)}`:'';
+
+/* ---------- phone metadata (offline) ---------- */
+const CC={1:['United States / Canada',[10]],7:['Russia / Kazakhstan',[10]],20:['Egypt',[10]],27:['South Africa',[9]],30:['Greece',[10]],31:['Netherlands',[9]],32:['Belgium',[8,9]],33:['France',[9]],34:['Spain',[9]],39:['Italy',[9,10]],40:['Romania',[9]],41:['Switzerland',[9]],43:['Austria',[10,11,12,13]],44:['United Kingdom',[10]],45:['Denmark',[8]],46:['Sweden',[7,8,9]],47:['Norway',[8]],48:['Poland',[9]],49:['Germany',[10,11]],52:['Mexico',[10]],55:['Brazil',[10,11]],60:['Malaysia',[9,10]],61:['Australia',[9]],62:['Indonesia',[9,10,11,12]],63:['Philippines',[10]],64:['New Zealand',[8,9,10]],65:['Singapore',[8]],66:['Thailand',[9]],81:['Japan',[10]],82:['South Korea',[9,10]],84:['Vietnam',[9,10]],86:['China',[11]],90:['Turkey',[10]],91:['India',[10]],92:['Pakistan',[10]],93:['Afghanistan',[9]],94:['Sri Lanka',[9]],95:['Myanmar',[8,9,10]],98:['Iran',[10]],212:['Morocco',[9]],213:['Algeria',[9]],234:['Nigeria',[10]],251:['Ethiopia',[9]],254:['Kenya',[9]],255:['Tanzania',[9]],351:['Portugal',[9]],352:['Luxembourg',[9]],353:['Ireland',[9]],358:['Finland',[9,10]],380:['Ukraine',[9]],420:['Czechia',[9]],421:['Slovakia',[9]],852:['Hong Kong',[8]],853:['Macau',[8]],855:['Cambodia',[8,9]],856:['Laos',[8,9,10]],880:['Bangladesh',[10]],960:['Maldives',[7]],961:['Lebanon',[7,8]],962:['Jordan',[9]],963:['Syria',[9]],964:['Iraq',[10]],965:['Kuwait',[8]],966:['Saudi Arabia',[9]],967:['Yemen',[9]],968:['Oman',[8]],970:['Palestine',[9]],971:['UAE',[9]],972:['Israel',[9]],973:['Bahrain',[8]],974:['Qatar',[8]],975:['Bhutan',[8]],976:['Mongolia',[8]],977:['Nepal',[10]],992:['Tajikistan',[9]],993:['Turkmenistan',[8]],994:['Azerbaijan',[9]],995:['Georgia',[9]],996:['Kyrgyzstan',[9]],998:['Uzbekistan',[9]]};
+const PK_MOBILE=[[/^30\d/,'Jazz (Mobilink)'],[/^31[0-8]/,'Zong'],[/^32\d/,'Jazz (ex-Warid)'],[/^33[0-7]/,'Ufone'],[/^34\d/,'Telenor'],[/^355/,'SCOM / SCO'],[/^36[0-5]/,'Onic / Ufone block']];
+const PK_AREA={51:'Islamabad / Rawalpindi',42:'Lahore',21:'Karachi',41:'Faisalabad',61:'Multan',91:'Peshawar',81:'Quetta',52:'Sialkot',55:'Gujranwala',62:'Bahawalpur',48:'Sargodha',22:'Hyderabad',53:'Gujrat',57:'Attock',68:'Rahim Yar Khan',71:'Sukkur',99:'Abbottabad',40:'Sahiwal',44:'Okara',47:'Jhang',49:'Kasur',56:'Sheikhupura',64:'Dera Ghazi Khan',66:'Muzaffargarh',86:'Gwadar',94:'Mardan',922:'Khairpur'};
+function parsePhone(raw,defCC='92'){let s=String(raw).trim().replace(/[^\d+]/g,'');if(!s)return null;
+  if(s.startsWith('00'))s='+'+s.slice(2);let cc,nsn;
+  if(s.startsWith('+')){const d=s.slice(1);for(const L of[3,2,1]){const k=d.slice(0,L);if(CC[k]){cc=k;nsn=d.slice(L);break}}if(!cc)return{raw,valid:false,reason:'Unknown country code',variants:[]}}
+  else if(s.startsWith('0')){cc=defCC;nsn=s.replace(/^0+/,'')}
+  else{for(const L of[3,2,1]){const k=s.slice(0,L);if(CC[k]&&CC[k][1].includes(s.length-L)){cc=k;nsn=s.slice(L);break}}if(!cc){cc=defCC;nsn=s}}
+  if(cc==='92'&&nsn.startsWith('0'))nsn=nsn.slice(1);
+  const[country,lens]=CC[cc]||['Unknown',[]];const valid=lens.includes(nsn.length);
+  const r={raw,cc,nsn,country,valid,e164:'+'+cc+nsn,type:'unknown',carrier:'',region:''};
+  if(cc==='92'){if(/^3\d{9}$/.test(nsn)){r.type='mobile';const m=PK_MOBILE.find(p=>p[0].test(nsn));r.carrier=m?m[1]:'Unassigned / ported range';r.national='0'+nsn.slice(0,3)+'-'+nsn.slice(3)}
+    else{r.type='landline';for(const L of[4,3,2]){const a=nsn.slice(0,L);if(PK_AREA[a]){r.region=PK_AREA[a];break}}r.national='0'+nsn}}
+  else{r.national=nsn}
+  r.intl='+'+cc+' '+nsn;r.variants=phoneVariants(r);return r}
+function phoneVariants(p){const{cc,nsn}=p,v=new Set(['+'+cc+nsn,cc+nsn,'+'+cc+' '+nsn,nsn]);
+  if(cc==='92'&&nsn.length===10){const a=nsn.slice(0,3),b=nsn.slice(3);['0'+nsn,'0'+a+'-'+b,'0'+a+' '+b,'+92 '+a+' '+b,'+92-'+a+'-'+b,'92'+a+b].forEach(x=>v.add(x))}
+  else if(cc==='1'&&nsn.length===10){const a=nsn.slice(0,3),b=nsn.slice(3,6),c=nsn.slice(6);[`(${a}) ${b}-${c}`,`${a}-${b}-${c}`,`+1 ${a} ${b} ${c}`,'0'+nsn].forEach(x=>v.add(x))}
+  else{v.add('0'+nsn)}
+  return[...v]}
+
+/* ---------- IOC / indicator extractor from pasted text ---------- */
+function extractIOCs(text){const t=String(text||'');const out={email:new Set(),url:new Set(),domain:new Set(),ip:new Set(),phone:new Set(),btc:new Set(),eth:new Set(),hash:new Set(),cve:new Set()};
+  (t.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,24}/gi)||[]).forEach(x=>out.email.add(x.toLowerCase().replace(/\.$/,'')));
+  (t.match(/https?:\/\/[^\s"'<>)\]}]+/gi)||[]).forEach(x=>out.url.add(x.replace(/[.,;:!?]+$/,'')));
+  (t.match(/\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g)||[]).forEach(x=>out.ip.add(x));
+  (t.match(/(?:\+|00)\d[\d\s\-().]{7,17}\d/g)||[]).forEach(x=>{const d=x.replace(/[^\d+]/g,'');if(d.replace(/\D/g,'').length>=9)out.phone.add(d)});
+  (t.match(/\b03\d{2}[\s-]?\d{7}\b/g)||[]).forEach(x=>out.phone.add(x.replace(/\D/g,'')));
+  const noUrl=t.replace(/https?:\/\/[^\s]+/gi,' ').replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,24}/gi,' ');
+  (noUrl.match(/\b(?:[a-z0-9-]+\.)+(?:com|net|org|pk|io|co|edu|gov|mil|info|me|dev|app|xyz|uk|in|ae|sa|tr|de|ru|biz|online|site|store|tech|ai|cloud|sh|gg)\b/gi)||[]).forEach(x=>{if(!/^\d+(\.\d+)+$/.test(x))out.domain.add(x.toLowerCase())});
+  (t.match(/\b0x[a-fA-F0-9]{40}\b/g)||[]).forEach(x=>out.eth.add(x));
+  (t.match(/\b(bc1[a-z0-9]{25,59}|[13][a-km-zA-HJ-NP-Z1-9]{25,34})\b/g)||[]).forEach(x=>{if(x.startsWith('bc1')||(/[A-Z]/.test(x)&&/[a-z]/.test(x)))out.btc.add(x)});
+  (t.match(/\b[a-fA-F0-9]{64}\b|\b[a-fA-F0-9]{40}\b|\b[a-fA-F0-9]{32}\b/g)||[]).forEach(x=>{if(!/^0x/.test(x))out.hash.add(x.toLowerCase())});
+  (t.match(/\bCVE-\d{4}-\d{4,7}\b/gi)||[]).forEach(x=>out.cve.add(x.toUpperCase()));
+  const o={};for(const k in out)o[k]=[...out[k]];return o}
+
+/* ---------- OSINT search links (manual, engine-agnostic) ---------- */
+const ENGINES={google:{n:'Google',u:'https://www.google.com/search?q='},bing:{n:'Bing',u:'https://www.bing.com/search?q='},ddg:{n:'DuckDuckGo',u:'https://duckduckgo.com/?q='},yandex:{n:'Yandex',u:'https://yandex.com/search/?text='},brave:{n:'Brave',u:'https://search.brave.com/search?q='}};
+function domainDorks(d){return[
+  ['Subdomains',`site:*.${d} -www`],['Documents',`site:${d} (filetype:pdf OR filetype:docx OR filetype:xlsx OR filetype:pptx)`],
+  ['Login / admin',`site:${d} (inurl:login OR inurl:admin OR inurl:portal OR inurl:signin OR inurl:dashboard)`],
+  ['Open directories',`site:${d} intitle:"index of"`],['Config / backups',`site:${d} (ext:env OR ext:log OR ext:sql OR ext:bak OR ext:conf OR ext:ini OR ext:old OR ext:yml)`],
+  ['Errors / stack traces',`site:${d} (intext:"stack trace" OR intext:"sql syntax" OR intext:"fatal error" OR intext:"warning:")`],
+  ['APIs',`site:${d} (inurl:api OR inurl:swagger OR inurl:graphql OR inurl:v1 OR inurl:v2)`],
+  ['WordPress',`site:${d} (inurl:wp-content OR inurl:wp-admin OR inurl:xmlrpc)`],
+  ['Cloud buckets',`"${d}" (site:s3.amazonaws.com OR site:storage.googleapis.com OR site:blob.core.windows.net)`],
+  ['Code leaks',`"${d}" ("api_key" OR "apikey" OR "secret" OR "password") (site:github.com OR site:gitlab.com OR site:pastebin.com)`],
+  ['Pastes',`"${d}" (site:pastebin.com OR site:rentry.co OR site:justpaste.it OR site:paste.ee)`],
+  ['Staff / company',`"${d}" (site:linkedin.com OR site:crunchbase.com OR site:glassdoor.com)`]
+]}
+/* ================= image forensics ================= */
+const bstr=(dv,o,n)=>{let s='';for(let i=0;i<n&&o+i<dv.byteLength;i++)s+=String.fromCharCode(dv.getUint8(o+i));return s};
+const EXT={0x010F:'Make',0x0110:'Model',0x0131:'Software',0x0132:'DateTime',0x013B:'Artist',0x8298:'Copyright',0x010E:'ImageDescription',0x0112:'Orientation',0x0100:'ImageWidth',0x0101:'ImageLength',0x9003:'DateTimeOriginal',0x9004:'DateTimeDigitized',0x9010:'OffsetTime',0x9011:'OffsetTimeOriginal',0xA434:'LensModel',0xA433:'LensMake',0xA431:'BodySerialNumber',0xA430:'CameraOwnerName',0xA420:'ImageUniqueID',0x829A:'ExposureTime',0x829D:'FNumber',0x8827:'ISO',0x920A:'FocalLength',0xA405:'FocalLength35mm',0x9209:'Flash',0xA002:'PixelXDimension',0xA003:'PixelYDimension',0x9286:'UserComment',0xA401:'CustomRendered',0xA406:'SceneCaptureType',0x9291:'SubSecTimeOriginal'};
+const GPT={1:'GPSLatitudeRef',2:'GPSLatitude',3:'GPSLongitudeRef',4:'GPSLongitude',5:'GPSAltitudeRef',6:'GPSAltitude',7:'GPSTimeStamp',0x0C:'GPSSpeedRef',0x0D:'GPSSpeed',0x10:'GPSImgDirectionRef',0x11:'GPSImgDirection',0x12:'GPSMapDatum',0x1B:'GPSProcessingMethod',0x1D:'GPSDateStamp'};
+function readTiff(dv,start,out){if(start+8>dv.byteLength)return;const bo=dv.getUint16(start);if(bo!==0x4949&&bo!==0x4D4D)return;const le=bo===0x4949;
+  const g16=o=>dv.getUint16(start+o,le),g32=o=>dv.getUint32(start+o,le);if(g16(2)!==42)return;
+  const SZ={1:1,2:1,3:2,4:4,5:8,6:1,7:1,8:2,9:4,10:8,11:4,12:8};
+  const val=(type,count,eo)=>{const sz=(SZ[type]||1)*count;const o=sz>4?g32(eo):eo;if(start+o+Math.min(sz,4096)>dv.byteLength)return null;
+    if(type===2){let s='';for(let i=0;i<count&&i<4096;i++){const ch=dv.getUint8(start+o+i);if(!ch)break;s+=String.fromCharCode(ch)}return s.trim()}
+    if(type===7){let s='';for(let i=0;i<count&&i<2048;i++){const b=dv.getUint8(start+o+i);if(b>31&&b<127)s+=String.fromCharCode(b)}return s.replace(/^(ASCII|UNICODE|JIS)\s*/,'').trim()||null}
+    const a=[];for(let i=0;i<count&&i<32;i++){if(type===3)a.push(g16(o+i*2));else if(type===4)a.push(g32(o+i*4));else if(type===9)a.push(dv.getInt32(start+o+i*4,le));else if(type===5){const n=g32(o+i*8),d=g32(o+i*8+4);a.push(d?n/d:0)}else if(type===10){const n=dv.getInt32(start+o+i*8,le),d=dv.getInt32(start+o+i*8+4,le);a.push(d?n/d:0)}else a.push(dv.getUint8(start+o+i))}
+    return a.length===1?a[0]:a};
+  const seen=new Set();
+  const walk=(off,map,dst,depth)=>{if(!off||seen.has(off)||depth>4||start+off+2>dv.byteLength)return;seen.add(off);const n=g16(off);if(n>400)return;
+    for(let i=0;i<n;i++){const e=off+2+i*12;if(start+e+12>dv.byteLength)break;const tag=g16(e),type=g16(e+2),count=g32(e+4);
+      if(map===EXT&&tag===0x8769){walk(g32(e+8),EXT,dst,depth+1);continue}
+      if(map===EXT&&tag===0x8825){out.gpsRaw=out.gpsRaw||{};walk(g32(e+8),GPT,out.gpsRaw,depth+1);continue}
+      const nm=map[tag];if(!nm)continue;try{const v=val(type,count,e+8);if(v!==null&&v!==''&&!(nm in dst))dst[nm]=v}catch(_){}}};
+  walk(g32(4),EXT,out.tags,0);
+  const gr=out.gpsRaw;if(gr&&gr.GPSLatitude!=null&&gr.GPSLongitude!=null){const dms=a=>Array.isArray(a)?(a[0]||0)+(a[1]||0)/60+(a[2]||0)/3600:+a;let lat=dms(gr.GPSLatitude),lon=dms(gr.GPSLongitude);
+    if(/S/i.test(gr.GPSLatitudeRef))lat=-lat;if(/W/i.test(gr.GPSLongitudeRef))lon=-lon;
+    if(isFinite(lat)&&isFinite(lon)&&Math.abs(lat)<=90&&Math.abs(lon)<=180&&!(lat===0&&lon===0))out.gps={lat:+lat.toFixed(6),lon:+lon.toFixed(6),alt:typeof gr.GPSAltitude==='number'?Math.round(gr.GPSAltitude*(gr.GPSAltitudeRef===1?-1:1)):null,dir:typeof gr.GPSImgDirection==='number'?Math.round(gr.GPSImgDirection):null,date:gr.GPSDateStamp||'',time:Array.isArray(gr.GPSTimeStamp)?gr.GPSTimeStamp.map(x=>String(Math.floor(x)).padStart(2,'0')).join(':'):''}}}
+const STD_LUM=[16,11,10,16,24,40,51,61,12,12,14,19,26,58,60,55,14,13,16,24,40,57,69,56,14,17,22,29,51,87,80,62,18,22,37,56,68,109,103,77,24,35,55,64,81,104,113,92,49,64,78,87,103,121,120,101,72,92,95,98,112,100,103,99];
+const ZZ=[0,1,8,16,9,2,3,10,17,24,32,25,18,11,4,5,12,19,26,33,40,48,41,34,27,20,13,6,7,14,21,28,35,42,49,56,57,50,43,36,29,22,15,23,30,37,44,51,58,59,52,45,38,31,39,46,53,60,61,54,47,55,62,63];
+function parseImageMeta(buf){const dv=new DataView(buf);const out={tags:{},format:'',xmp:'',png:{},quality:null,gps:null,segments:[]};if(dv.byteLength<12)return out;
+  if(dv.getUint16(0)===0xFFD8){out.format='JPEG';let off=2;
+    while(off+4<dv.byteLength){const m=dv.getUint16(off);if((m&0xFF00)!==0xFF00)break;if(m===0xFFD8||(m>=0xFFD0&&m<=0xFFD7)){off+=2;continue}const len=dv.getUint16(off+2);out.segments.push(m.toString(16).toUpperCase());
+      if(m===0xFFE1){const h=bstr(dv,off+4,6);if(h==='Exif\0\0')readTiff(dv,off+10,out);else{const ns='http://ns.adobe.com/xap/1.0/\0';if(bstr(dv,off+4,ns.length)===ns)out.xmp=bstr(dv,off+4+ns.length,len-2-ns.length)}}
+      if(m===0xFFED)out.iptc=true;if(m===0xFFEE)out.adobe=true;if(m===0xFFE2&&bstr(dv,off+4,11)==='ICC_PROFILE'){const desc=bstr(dv,off+18,Math.min(len,400)).match(/(Display P3|sRGB[^\0]{0,20}|Adobe RGB[^\0]{0,10})/);if(desc)out.icc=desc[1]}
+      if(m===0xFFDB&&out.quality==null){let p=off+4;const end=off+2+len;while(p<end){const pq=dv.getUint8(p)>>4,tq=dv.getUint8(p)&15;const vals=[];for(let i=0;i<64;i++)vals.push(pq?dv.getUint16(p+1+i*2):dv.getUint8(p+1+i));
+          if(tq===0){let s=0;for(let i=0;i<64;i++)s+=vals[i]*100/STD_LUM[ZZ[i]];const sc=s/64;out.quality=Math.round(clamp(sc<=100?(200-sc)/2:5000/sc,1,100));break}p+=1+64*(pq?2:1)}}
+      if(m===0xFFDA)break;off+=2+len}}
+  else if(dv.getUint32(0)===0x89504E47){out.format='PNG';let off=8;while(off+12<=dv.byteLength){const len=dv.getUint32(off),type=bstr(dv,off+4,4);
+      if(type==='tEXt'||type==='iTXt'||type==='zTXt'){const s=bstr(dv,off+8,Math.min(len,20000));const i=s.indexOf('\0');const k=s.slice(0,i);let v=s.slice(i+1);if(type==='iTXt')v=v.replace(/^[\0\x01][\0\x01]?[^\0]*\0[^\0]*\0/,'');if(k==='XML:com.adobe.xmp')out.xmp=v;else out.png[k]=v.replace(/[^\x20-\x7e\n]/g,'').slice(0,400)}
+      if(type==='eXIf')readTiff(dv,off+8,out);if(type==='tIME'){out.png['Modified (tIME)']=`${dv.getUint16(off+8)}-${String(dv.getUint8(off+10)).padStart(2,'0')}-${String(dv.getUint8(off+11)).padStart(2,'0')} ${dv.getUint8(off+12)}:${String(dv.getUint8(off+13)).padStart(2,'0')}`}
+      if(type==='IEND')break;off+=12+len}}
+  else if(bstr(dv,0,4)==='RIFF'&&bstr(dv,8,4)==='WEBP'){out.format='WEBP';let off=12;while(off+8<=dv.byteLength){const t=bstr(dv,off,4),len=dv.getUint32(off+4,true);if(t==='EXIF'){const st=bstr(dv,off+8,6)==='Exif\0\0'?off+14:off+8;readTiff(dv,st,out)}if(t==='XMP ')out.xmp=bstr(dv,off+8,len);off+=8+len+(len&1)}}
+  else if(bstr(dv,4,4)==='ftyp'){out.format=/heic|heix|mif1|hevc/.test(bstr(dv,8,4))?'HEIC':'ISO-BMFF ('+bstr(dv,8,4)+')'}
+  else if(dv.getUint16(0)===0x4949||dv.getUint16(0)===0x4D4D){out.format='TIFF';readTiff(dv,0,out)}
+  else if(bstr(dv,0,3)==='GIF')out.format='GIF';
+  if(!Object.keys(out.tags).length){const lim=Math.min(dv.byteLength-6,600000);for(let i=0;i<lim;i++){if(dv.getUint8(i)===0x45&&bstr(dv,i,6)==='Exif\0\0'){readTiff(dv,i+6,out);if(Object.keys(out.tags).length)break}}}
+  if(!out.xmp){const lim=Math.min(dv.byteLength,400000);const s=bstr(dv,0,lim);const a=s.indexOf('<x:xmpmeta');if(a>=0){const b=s.indexOf('</x:xmpmeta>',a);if(b>a)out.xmp=s.slice(a,b+12)}}
+  return out}
+function xmpFacts(x){if(!x)return{};const g=rx=>{const m=x.match(rx);return m?m[1]:''};const f={CreatorTool:g(/xmp:CreatorTool(?:="|>)([^"<]+)/),CreateDate:g(/xmp:CreateDate(?:="|>)([^"<]+)/),ModifyDate:g(/xmp:ModifyDate(?:="|>)([^"<]+)/),MetadataDate:g(/xmp:MetadataDate(?:="|>)([^"<]+)/),DocumentID:g(/xmpMM:DocumentID(?:="|>)([^"<]+)/),OriginalDocumentID:g(/xmpMM:OriginalDocumentID(?:="|>)([^"<]+)/),Creator:g(/<dc:creator>[\s\S]*?<rdf:li[^>]*>([^<]+)/),Rights:g(/<dc:rights>[\s\S]*?<rdf:li[^>]*>([^<]+)/),Lens:g(/aux:Lens(?:="|>)([^"<]+)/),Serial:g(/aux:SerialNumber(?:="|>)([^"<]+)/),City:g(/photoshop:City(?:="|>)([^"<]+)/),Country:g(/photoshop:Country(?:="|>)([^"<]+)/)};
+  const hist=[...x.matchAll(/stEvt:softwareAgent(?:="|>)([^"<]+)/g)].map(m=>m[1]);if(hist.length)f.EditHistory=[...new Set(hist)].join(' → ');
+  const acts=(x.match(/stEvt:action(?:="|>)(saved|derived|converted|edited)/g)||[]).length;if(acts)f.EditActions=acts;
+  if(/GCamera|Google/i.test(x)&&/MotionPhoto|MicroVideo/i.test(x))f.MotionPhoto='yes (Google Motion Photo)';if(/GDepth|DepthMap|GImage/i.test(x))f.Depth='portrait / depth data present';
+  Object.keys(f).forEach(k=>{if(!f[k])delete f[k]});return f}
+const FN_RX=[[/^PXL_(\d{8})_(\d{6})/i,'Google Pixel camera'],[/^IMG_(\d{8})_(\d{6})/i,'Android camera'],[/^IMG-(\d{8})-WA\d+/i,'WhatsApp (received / sent)'],[/^VID-(\d{8})-WA/i,'WhatsApp video'],[/^Screenshot_(\d{8})[-_](\d{6})/i,'Android screenshot'],[/^Screenshot_(\d{4}-\d{2}-\d{2})/i,'Screenshot'],[/^Screenshot (\d{4}-\d{2}-\d{2}) at/i,'macOS screenshot'],[/^signal-(\d{4}-\d{2}-\d{2})/i,'Signal'],[/^FB_IMG_(\d{13})/i,'Facebook app save'],[/^received_\d+/i,'Facebook Messenger'],[/^photo_(\d{4}-\d{2}-\d{2})/i,'Telegram'],[/^Snapchat-\d+/i,'Snapchat'],[/^InShot_(\d{8})/i,'InShot editor'],[/^DSC_\d+/i,'Nikon / Sony camera'],[/^DSCN?\d+/i,'Camera (DSC)'],[/^IMG_\d{4}\./i,'iPhone / Canon (sequential)'],[/^IMG_E\d{4}/i,'iPhone edited copy'],[/^GOPR\d+/i,'GoPro'],[/^DJI_\d+/i,'DJI drone'],[/^(\d{8})_(\d{6})\./,'Samsung camera'],[/^MVIMG_(\d{8})/i,'Google Motion Photo'],[/^lv_\d+/i,'CapCut'],[/^Picsart_/i,'PicsArt'],[/^Canva/i,'Canva export'],[/^image\d*\./i,'Generic paste / download'],[/^[0-9a-f]{8}-[0-9a-f]{4}-/i,'UUID (app download / upload)'],[/^\d{15,}_\d+_\d+_n\./i,'Facebook / Instagram CDN download']];
+function filenameIntel(name){for(const[rx,src]of FN_RX){const m=name.match(rx);if(m){let date='';if(m[1]){if(/^\d{13}$/.test(m[1]))date=new Date(+m[1]).toISOString();else if(/^\d{8}$/.test(m[1]))date=`${m[1].slice(0,4)}-${m[1].slice(4,6)}-${m[1].slice(6,8)}`+(m[2]?` ${m[2].slice(0,2)}:${m[2].slice(2,4)}:${m[2].slice(4,6)}`:'');else date=m[1]}return{src,date}}}return null}
+const EDIT_SW=/photoshop|gimp|lightroom|snapseed|picsart|canva|facetune|meitu|vsco|pixlr|affinity|paint\.net|capture one|luminar|polarr|inshot|capcut|remini|faceapp|photoroom|airbrush|b612|beautyplus|fotor|photopea|krita|darktable|rawtherapee|pixelmator|acdsee/i;
+function manipulationSignals(meta,file,dims){const s=[],t=meta.tags,x=xmpFacts(meta.xmp);let score=0;
+  const sw=[t.Software,x.CreatorTool,x.EditHistory].filter(Boolean).join(' | ');const ed=sw.match(EDIT_SW);if(ed){s.push(['r',`Edited with ${ed[0]}`]);score+=3}
+  if(t.DateTime&&t.DateTimeOriginal&&t.DateTime!==t.DateTimeOriginal){s.push(['a',`Modified after capture (${t.DateTimeOriginal} → ${t.DateTime})`]);score+=1}
+  if(x.EditActions){s.push(['r',`XMP edit history: ${x.EditActions} save/derive actions`]);score+=2}
+  if(x.OriginalDocumentID&&x.DocumentID&&x.OriginalDocumentID!==x.DocumentID){s.push(['a','Derived from another document (XMP IDs differ)']);score+=1}
+  if(meta.format==='JPEG'&&meta.quality!=null&&meta.quality<80){s.push(['a',`Low JPEG quality (${meta.quality}) — recompressed / platform processed`]);score+=1}
+  if(meta.format==='JPEG'&&!Object.keys(t).length){s.push(['a','No EXIF: stripped (WhatsApp, Instagram, Facebook, X and most messengers do this) or deliberately cleaned']);score+=1}
+  if(meta.adobe)s.push(['a','Adobe APP14 segment present (saved by Adobe software)']);
+  if(dims&&Math.max(dims.w,dims.h)===1600&&meta.format==='JPEG')s.push(['w','1600px long side: typical WhatsApp compression size']);
+  if(dims&&Math.max(dims.w,dims.h)===1080)s.push(['w','1080px: typical Instagram output size']);
+  if(dims&&Math.max(dims.w,dims.h)===2048)s.push(['w','2048px: typical Facebook / X high-res output']);
+  if(t.Make&&t.Model&&!t.DateTimeOriginal)s.push(['a','Camera make/model present but capture time missing']);
+  if(!s.length)s.push(['w','No manipulation indicators in metadata (metadata alone cannot prove authenticity)']);
+  return{signals:s,score}}
+function loadImg(src){return new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=()=>rej(new Error('Cannot decode image (HEIC is not decodable in Chrome; convert to JPEG first)'));i.src=src})}
+function cvs(w,h){const c=document.createElement('canvas');c.width=w;c.height=h;return c}
+async function elaCanvas(img,q=.9,amp=18){const r=Math.min(1,1400/Math.max(img.naturalWidth,img.naturalHeight));const W=Math.max(1,Math.round(img.naturalWidth*r)),H=Math.max(1,Math.round(img.naturalHeight*r));
+  const a=cvs(W,H),ax=a.getContext('2d');ax.drawImage(img,0,0,W,H);const A=ax.getImageData(0,0,W,H);
+  const blob=await new Promise(r=>a.toBlob(r,'image/jpeg',q));const url=URL.createObjectURL(blob);const i2=await loadImg(url);URL.revokeObjectURL(url);
+  const b=cvs(W,H),bx=b.getContext('2d');bx.drawImage(i2,0,0);const B=bx.getImageData(0,0,W,H);const o=bx.createImageData(W,H);let max=0,sum=0;
+  for(let i=0;i<A.data.length;i+=4){const d=(Math.abs(A.data[i]-B.data[i])+Math.abs(A.data[i+1]-B.data[i+1])+Math.abs(A.data[i+2]-B.data[i+2]))/3;sum+=d;if(d>max)max=d;const v=Math.min(255,d*amp);o.data[i]=v;o.data[i+1]=v*.25;o.data[i+2]=v*.2;o.data[i+3]=255}
+  bx.putImageData(o,0,0);return{canvas:b,mean:sum/(A.data.length/4),max}}
+function grayGrid(img,w,h){const c=cvs(w,h),x=c.getContext('2d',{willReadFrequently:true});x.drawImage(img,0,0,w,h);const d=x.getImageData(0,0,w,h).data;const g=[];for(let i=0;i<d.length;i+=4)g.push(d[i]*.299+d[i+1]*.587+d[i+2]*.114);return g}
+function bitsHex(bits){let h='';for(let i=0;i<bits.length;i+=4)h+=parseInt(bits.slice(i,i+4).join(''),2).toString(16);return h}
+function dHash(img){const g=grayGrid(img,9,8);const b=[];for(let y=0;y<8;y++)for(let x=0;x<8;x++)b.push(g[y*9+x]>g[y*9+x+1]?1:0);return bitsHex(b)}
+function aHash(img){const g=grayGrid(img,8,8);const m=g.reduce((a,b)=>a+b,0)/64;return bitsHex(g.map(v=>v>m?1:0))}
+function hamming(a,b){if(!a||!b||a.length!==b.length)return 64;let d=0;for(let i=0;i<a.length;i++){let x=parseInt(a[i],16)^parseInt(b[i],16);while(x){d+=x&1;x>>=1}}return d}
+async function thumbData(img,max=180){const r=Math.min(1,max/Math.max(img.naturalWidth,img.naturalHeight));const c=cvs(Math.round(img.naturalWidth*r),Math.round(img.naturalHeight*r));c.getContext('2d').drawImage(img,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.72)}
+/* ================= link-analysis canvas ================= */
+function GraphView(host){const c=cur();if(!c)return;
+  host.innerHTML=`<div id="gwrap"><canvas id="gcv"></canvas>
+    <div class="gtools">
+      <button class="btn xs" data-g="fit">FIT</button>
+      <button class="btn xs" data-g="relayout">RE-LAYOUT</button>
+      <button class="btn xs" data-g="png">PNG</button>
+      <button class="btn xs" data-g="add">+ NODE</button>
+    </div>
+    <div id="gsel"></div></div>
+    <div class="legend" id="glegend"></div>
+    <p class="tiny muted mt">Drag a node to move. Tap a node to act on it. Pinch or wheel to zoom.</p>`;
+  const wrap=$('#gwrap',host),cv=$('#gcv',host),ctx=cv.getContext('2d');
+  const hidden=c.view.hidden||(c.view.hidden={});
+  let W=0,H=0,dpr=Math.min(2,devicePixelRatio||1);
+  let cam=c.view.cam||(c.view.cam={x:0,y:0,z:1});
+  function nodes(){return c.entities.filter(e=>!hidden[e.type])}
+  function size(){W=wrap.clientWidth;H=Math.max(380,Math.round(innerHeight*0.56));cv.style.height=H+'px';cv.width=W*dpr;cv.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0)}
+  /* positions */
+  const pos=c.view.pos||(c.view.pos={});
+  function seed(){const N=nodes();N.forEach((e,i)=>{if(!pos[e.id]){const a=i*2.399963;const r=40+Math.sqrt(i)*42;pos[e.id]={x:W/2+Math.cos(a)*r,y:H/2+Math.sin(a)*r,vx:0,vy:0}}})}
+  function layout(steps){const N=nodes();const idx={};N.forEach((e,i)=>idx[e.id]=i);
+    const L=c.links.filter(l=>idx[l.a]!=null&&idx[l.b]!=null);
+    const deg={};N.forEach(e=>deg[e.id]=1);L.forEach(l=>{deg[l.a]++;deg[l.b]++});
+    for(let s=0;s<steps;s++){
+      for(let i=0;i<N.length;i++){const a=pos[N[i].id];for(let j=i+1;j<N.length;j++){const b=pos[N[j].id];let dx=a.x-b.x,dy=a.y-b.y,d2=dx*dx+dy*dy||0.01;if(d2<90000){const f=2600/d2;const d=Math.sqrt(d2);dx/=d;dy/=d;a.vx+=dx*f;a.vy+=dy*f;b.vx-=dx*f;b.vy-=dy*f}}}
+      L.forEach(l=>{const a=pos[l.a],b=pos[l.b];let dx=b.x-a.x,dy=b.y-a.y,d=Math.sqrt(dx*dx+dy*dy)||0.01;const f=(d-96)*0.015;dx/=d;dy/=d;a.vx+=dx*f;a.vy+=dy*f;b.vx-=dx*f;b.vy-=dy*f});
+      N.forEach(e=>{const p=pos[e.id];p.vx+=(W/2-p.x)*0.001;p.vy+=(H/2-p.y)*0.001;p.x+=clamp(p.vx,-30,30)*0.5;p.y+=clamp(p.vy,-30,30)*0.5;p.vx*=0.82;p.vy*=0.82})}
+    save()}
+  function fit(){const N=nodes();if(!N.length)return;let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;N.forEach(e=>{const p=pos[e.id];x0=Math.min(x0,p.x);y0=Math.min(y0,p.y);x1=Math.max(x1,p.x);y1=Math.max(y1,p.y)});
+    const pad=60,bw=(x1-x0)||1,bh=(y1-y0)||1;cam.z=clamp(Math.min((W-pad)/bw,(H-pad)/bh),0.2,2.2);cam.x=W/2-((x0+x1)/2)*cam.z;cam.y=H/2-((y0+y1)/2)*cam.z;save()}
+  const toScr=p=>({x:p.x*cam.z+cam.x,y:p.y*cam.z+cam.y});
+  const toWorld=(sx,sy)=>({x:(sx-cam.x)/cam.z,y:(sy-cam.y)/cam.z});
+  function draw(){ctx.clearRect(0,0,W,H);const N=nodes(),set=new Set(N.map(e=>e.id));
+    ctx.lineWidth=1;c.links.forEach(l=>{if(!set.has(l.a)||!set.has(l.b))return;const a=toScr(pos[l.a]),b=toScr(pos[l.b]);
+      ctx.strokeStyle='rgba(255,40,60,0.28)';ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke();
+      if(l.label&&cam.z>0.7){ctx.fillStyle='#6b5252';ctx.font='9px monospace';ctx.fillText(l.label,(a.x+b.x)/2,(a.y+b.y)/2-2)}});
+    N.forEach(e=>{const p=toScr(pos[e.id]),t=TYPES[e.type],r=(e.id===c.subjectId?12:9)*clamp(cam.z,0.6,1.4);
+      ctx.beginPath();ctx.arc(p.x,p.y,r+3,0,7);ctx.fillStyle='rgba(0,0,0,.6)';ctx.fill();
+      ctx.beginPath();ctx.arc(p.x,p.y,r,0,7);ctx.fillStyle=t.c;ctx.shadowColor=t.c;ctx.shadowBlur=10;ctx.fill();ctx.shadowBlur=0;
+      ctx.fillStyle='#000';ctx.font=`${r}px monospace`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(t.i,p.x,p.y+0.5);
+      if(cam.z>0.5){ctx.fillStyle='#f2e6e6';ctx.font='10px monospace';ctx.textBaseline='top';const lab=(e.value||e.label||'').slice(0,22);ctx.fillText(lab,p.x,p.y+r+3)}
+      ctx.textAlign='left';ctx.textBaseline='alphabetic'})}
+  function legend(){const counts={};c.entities.forEach(e=>counts[e.type]=(counts[e.type]||0)+1);
+    $('#glegend',host).innerHTML=Object.keys(TYPES).filter(t=>counts[t]).map(t=>`<span class="${hidden[t]?'off':''}" data-lt="${t}"><i class="dot" style="color:${TYPES[t].c};width:9px;height:9px;border-radius:50%;display:inline-block;background:${TYPES[t].c}"></i>${TYPES[t].l} ${counts[t]}</span>`).join('')}
+  size();seed();if(!c.view._laid){layout(220);fit();c.view._laid=true}draw();legend();
+  let anim=0;const settle=()=>{cancelAnimationFrame(anim);let n=60;const run=()=>{layout(1);draw();if(n-->0)anim=requestAnimationFrame(run)};run()};
+  /* interaction */
+  let drag=null,moved=false,pinch=null;
+  const nodeAt=(sx,sy)=>{const N=nodes();for(let i=N.length-1;i>=0;i--){const p=toScr(pos[N[i].id]);if((p.x-sx)**2+(p.y-sy)**2<280)return N[i]}return null};
+  const rect=()=>cv.getBoundingClientRect();
+  cv.addEventListener('pointerdown',ev=>{cv.setPointerCapture(ev.pointerId);const rc=rect(),sx=ev.clientX-rc.left,sy=ev.clientY-rc.top;const n=nodeAt(sx,sy);moved=false;
+    drag=n?{id:n.id,node:true}:{sx,sy,cx:cam.x,cy:cam.y}});
+  cv.addEventListener('pointermove',ev=>{if(!drag)return;const rc=rect(),sx=ev.clientX-rc.left,sy=ev.clientY-rc.top;moved=true;
+    if(drag.node){const w=toWorld(sx,sy);pos[drag.id].x=w.x;pos[drag.id].y=w.y;draw()}
+    else{cam.x=drag.cx+(sx-drag.sx);cam.y=drag.cy+(sy-drag.sy);draw()}});
+  cv.addEventListener('pointerup',ev=>{const rc=rect(),sx=ev.clientX-rc.left,sy=ev.clientY-rc.top;
+    if(drag&&drag.node&&!moved){nodeMenu(c.entities.find(e=>e.id===drag.id))}else save();drag=null});
+  cv.addEventListener('wheel',ev=>{ev.preventDefault();const rc=rect(),sx=ev.clientX-rc.left,sy=ev.clientY-rc.top;const w=toWorld(sx,sy);cam.z=clamp(cam.z*(ev.deltaY<0?1.12:0.89),0.2,3);cam.x=sx-w.x*cam.z;cam.y=sy-w.y*cam.z;draw()},{passive:false});
+  cv.addEventListener('touchstart',ev=>{if(ev.touches.length===2){const[a,b]=ev.touches;pinch={d:Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY),z:cam.z}}},{passive:true});
+  cv.addEventListener('touchmove',ev=>{if(pinch&&ev.touches.length===2){const[a,b]=ev.touches;const d=Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY);cam.z=clamp(pinch.z*d/pinch.d,0.2,3);draw()}},{passive:true});
+  cv.addEventListener('touchend',()=>{pinch=null});
+  wrap.addEventListener('click',e=>{const b=e.target.closest('[data-g]');if(b){const a=b.dataset.g;if(a==='fit')fit(),draw();if(a==='relayout'){c.view._laid=false;layout(240);fit();draw()}if(a==='png')exportPNG();if(a==='add')addNodeDialog();}
+    const lt=e.target.closest('[data-lt]');if(lt){hidden[lt.dataset.lt]=!hidden[lt.dataset.lt];save();legend();seed();draw()}});
+  function exportPNG(){const out=document.createElement('canvas');out.width=W*2;out.height=H*2;const o=out.getContext('2d');o.fillStyle='#050505';o.fillRect(0,0,out.width,out.height);o.scale(2,2);
+    const N=nodes(),set=new Set(N.map(e=>e.id));o.strokeStyle='rgba(255,40,60,.3)';c.links.forEach(l=>{if(!set.has(l.a)||!set.has(l.b))return;const a=toScr(pos[l.a]),b=toScr(pos[l.b]);o.beginPath();o.moveTo(a.x,a.y);o.lineTo(b.x,b.y);o.stroke()});
+    N.forEach(e=>{const p=toScr(pos[e.id]),t=TYPES[e.type];o.beginPath();o.arc(p.x,p.y,10,0,7);o.fillStyle=t.c;o.fill();o.fillStyle='#000';o.font='10px monospace';o.textAlign='center';o.fillText(t.i,p.x,p.y+3);o.fillStyle='#eee';o.font='10px monospace';o.fillText((e.value||'').slice(0,22),p.x,p.y+22)});
+    out.toBlob(b=>download(`graph_${c.name.replace(/\W+/g,'_')}.png`,b,'image/png'),'image/png')}
+  async function addNodeDialog(){const r=await modal({title:'Add node',body:`<label class="lb">Type</label><select class="in" name="t">${Object.keys(TYPES).map(k=>`<option value="${k}">${TYPES[k].l}</option>`).join('')}</select><label class="lb">Value</label><input class="in" name="v" autocomplete="off" spellcheck="false">`,buttons:[{t:'Cancel',v:false},{t:'Add',v:true,cls:'pri'}]});
+    if(r.v&&r.data.v){const e=addEntity(r.data.t,r.data.v,{source:'manual'});if(e){delete c.view._laid;toast('Added')}else toast('Exists / invalid','bad');render()}}
+  function nodeMenu(e){if(!e)return;const t=TYPES[e.type];const acts=transformsFor(e);
+    modal({title:`${t.i} ${t.l}`,body:`<p class="mono-break wht" style="margin:0 0 4px">${esc(e.value)}</p>${e.source?`<p class="tiny muted">source: ${esc(e.source)}</p>`:''}
+      <div class="chips mt">${acts.map((a,i)=>`<span class="chip on" data-act="${i}">${esc(a.label)}</span>`).join('')||'<span class="tiny muted">No transforms for this type.</span>'}</div>`,
+      buttons:[{t:'Set as subject',v:'subj'},{t:'Delete',v:'del',cls:'bad'},{t:'Close',v:null}],
+      onOpen:(bk,close)=>{bk.addEventListener('click',ev=>{const ch=ev.target.closest('[data-act]');if(ch){close(null);acts[+ch.dataset.act].run()}})}
+    }).then(r=>{if(r.v==='subj'){c.subjectId=e.id;save();toast('Subject set');draw()}if(r.v==='del')removeEntity(e.id).then(()=>{delete c.view._laid;render()})})}
+  window._graphRefresh=()=>{size();seed();legend();draw()};
+  if(nodes().length)settle()}
+/* ================= transforms registry (per entity) ================= */
+function transformsFor(e){const c=cur();const A=[];
+  const add=(label,run)=>A.push({label,run});
+  if(e.type==='domain'){
+    add('DNS + mail security',()=>runDomain(e));
+    add('Subdomains (crt.sh)',()=>runCerts(e));
+    add('Archive history',()=>runWayback(e,'http://'+e.value));
+    add('Dork pack →',()=>{nav('dork');setTimeout(()=>{$('#dork-input')&&($('#dork-input').value=e.value);$('#dork-run')&&$('#dork-run').click()},40)});
+    add('Open site',()=>openURL('https://'+e.value));
+  }
+  if(e.type==='subdomain'){add('Resolve (A/AAAA)',()=>runResolve(e));add('Archive history',()=>runWayback(e,'http://'+e.value));add('Open',()=>openURL('https://'+e.value))}
+  if(e.type==='host'){add('IP / network info',()=>runHost(e))}
+  if(e.type==='email'){add('Avatar + domain',()=>runEmail(e));add('Breach-check password…',()=>nav('breach'));const dm=e.value.split('@')[1];if(dm)add('Pivot to domain',()=>{const d=addEntity('domain',dm,{from:e.id,rel:'mail'});delete c.view._laid;toast('Domain added');render()})}
+  if(e.type==='url'){add('Archive history',()=>runWayback(e,e.value));add('Open',()=>openURL(e.value))}
+  if(e.type==='image'){add('Open forensics',()=>{nav('forensic');toast('Pick the image in Forensics')})}
+  if(e.type==='place'&&e.data&&e.data.lat!=null)add('Open map',()=>openURL(`https://www.openstreetmap.org/?mlat=${e.data.lat}&mlon=${e.data.lon}#map=16/${e.data.lat}/${e.data.lon}`));
+  add('Copy value',()=>copy(e.value));
+  add('Note / tag',async()=>{const r=await modal({title:'Annotate',body:`<label class="lb">Note</label><textarea class="in" name="n">${esc(e.notes||'')}</textarea><label class="lb">Tags (comma)</label><input class="in" name="t" value="${esc((e.tags||[]).join(', '))}">`,buttons:[{t:'Cancel',v:false},{t:'Save',v:true,cls:'pri'}]});if(r.v){e.notes=r.data.n.trim();e.tags=r.data.t.split(',').map(x=>x.trim()).filter(Boolean);save();toast('Saved')}});
+  return A}
+
+/* ---------- transform runners (write into the graph) ---------- */
+async function withProg(title,fn){const bk=document.createElement('div');bk.className='mback';bk.innerHTML=`<div class="modal"><h3>${esc(title)}</h3><div class="mbody"><p class="small" id="pg"><span class="spin"></span> working…</p></div></div>`;document.body.appendChild(bk);
+  const set=t=>{const p=$('#pg',bk);if(p)p.innerHTML='<span class="spin"></span> '+esc(t)};
+  try{return await fn(set)}catch(e){toast(errMsg(e),'bad')}finally{setTimeout(()=>bk.remove(),250)}}
+async function runDomain(e){const c=cur();await withProg('DNS + mail security: '+e.value,async set=>{const d=await domainIntel(e.value,k=>set('querying '+k.toUpperCase()));
+    e.data=Object.assign(e.data||{},{posture:d.postureLabel,postureScore:d.postureScore,mail:d.mailProvider,dnsHost:d.dnsHost,spf:!!d.spf,dmarc:d.dmarcPolicy||'none',dkim:d.dkim.length,rdap:d.rdap,full:d});
+    (d.a||[]).concat(d.aaaa||[]).forEach(ip=>addEntity('host',ip,{from:e.id,rel:'A',source:'DNS'}));
+    if(d.rdap&&d.rdap.created)addEvent(d.rdap.created,'Domain registered: '+e.value,d.rdap.registrar||'',' DNS',e.id);
+    d.saas.forEach(s=>addEntity('finding',s+' (verified via DNS)',{from:e.id,rel:'uses',source:'TXT',tags:['saas']}));
+    log(c,`DNS swept ${e.value}: ${d.mailProvider}, posture ${d.postureLabel}`,'transform');save();toast('Posture: '+d.postureLabel)});
+  render()}
+async function runCerts(e){const c=cur();await withProg('Certificate transparency: '+e.value,async set=>{set('querying crt.sh (can take ~20s)');const r=await certSubs(e.value);
+    if(r.errors.length&&!r.subs.length)throw new Error(r.errors[0]);let n=0;r.subs.slice(0,120).forEach(s=>{if(s!==e.value){const x=addEntity('subdomain',s,{from:e.id,rel:'sub',source:'crt.sh'});if(x&&!x._existing)n++}});
+    e.data=Object.assign(e.data||{},{subCount:r.subs.length});log(c,`crt.sh: ${r.subs.length} names, +${n} new`,'transform');delete c.view._laid;save();toast(`${r.subs.length} subdomains (${n} new)`)});render()}
+async function runResolve(e){await withProg('Resolve '+e.value,async()=>{const a=await doh(e.value,'A').catch(()=>[]);const aaaa=await doh(e.value,'AAAA').catch(()=>[]);let n=0;[...a,...aaaa].forEach(x=>{if(addEntity('host',x.data,{from:e.id,rel:'A',source:'DNS'}))n++});if(!a.length&&!aaaa.length)toast('No A/AAAA (may be CNAME/parked)','bad');else toast(n+' host(s)')});render()}
+async function runHost(e){await withProg('Network info '+e.value,async()=>{const h=await hostIntel(e.value);e.data=Object.assign(e.data||{},{net:h.net,ptr:h.ptr});if(h.ptr&&h.ptr.length)h.ptr.forEach(p=>addEntity('subdomain',p,{from:e.id,rel:'PTR',source:'rDNS'}));save();toast(h.net?(h.net.org||h.net.name||'resolved'):'done')});render()}
+async function runEmail(e){await withProg('Email footprint '+e.value,async()=>{const f=await emailFootprint(e.value);e.data=Object.assign(e.data||{},{gravatar:f.gravatar});if(f.domain)addEntity('domain',f.domain,{from:e.id,rel:'mail',source:'email'});toast(f.gravatar?'Gravatar found':'No Gravatar')});render()}
+async function runWayback(e,url){const c=cur();await withProg('Archive history',async set=>{set('querying web.archive.org');const w=await wayback(url);if(w.closest)e.data=Object.assign(e.data||{},{firstSeen:w.closest.timestamp});
+    if(w.caps&&w.caps.length){const first=w.caps[0],last=w.caps[w.caps.length-1];addEvent(tsISO(first.ts),'First archived: '+e.value,first.url,'Wayback',e.id);if(last!==first)addEvent(tsISO(last.ts),'Last archived: '+e.value,'','Wayback',e.id);e.data.caps=w.caps.length;log(c,`Wayback ${e.value}: ${w.caps.length} snapshots`,'transform');toast(w.caps.length+' snapshots')}else toast('No archive captures','bad')});render()}
+
+/* ================= views ================= */
+let VIEW='graph';
+function nav(v){VIEW=v;$$('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));render()}
+function render(){const c=cur();const host=$('#view');if(!host)return;host.scrollTop;
+  if(!c){host.innerHTML=emptyCase();return}
+  ({graph:vGraph,recon:vRecon,forensic:vForensic,dork:vDork,timeline:vTimeline,more:vMore})[VIEW](host);
+  $('#casebadge')&&($('#casebadge').textContent=c.name)}
+
+function statBar(c){const by={};c.entities.forEach(e=>by[e.type]=(by[e.type]||0)+1);
+  return`<div class="stats"><div class="stat"><b>${c.entities.length}</b><span>ENTITIES</span></div><div class="stat"><b>${c.links.length}</b><span>LINKS</span></div><div class="stat"><b>${(by.subdomain||0)+(by.host||0)}</b><span>INFRA</span></div><div class="stat"><b>${c.events.length}</b><span>EVENTS</span></div></div>`}
+
+function vGraph(host){const c=cur();host.innerHTML=`<div class="h1">Link Graph</div>${statBar(c)}<div id="graphmount"></div>`;
+  if(!c.entities.length){$('#graphmount',host).innerHTML=`<div class="empty"><b>EMPTY CANVAS</b>Add a domain, email, IP or image from the <span class="red">Recon</span> and <span class="red">Forensics</span> tabs, or tap + NODE.<div class="mt"><button class="btn pri" id="seed">+ ADD FIRST ENTITY</button></div></div>`;
+    $('#seed',host).onclick=async()=>{const v=await ask('Add entity','Domain, email, IP, phone or URL','', 'text','example.com');if(v){const t=detectAdd(v);if(t)toast(TYPES[t].l+' added');render()}};return}
+  GraphView($('#graphmount',host))}
+function detectAdd(v){v=v.trim();let t='note';
+  if(/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(v))t='email';
+  else if(/^https?:\/\//i.test(v))t='url';
+  else if(/^(?:\d{1,3}\.){3}\d{1,3}$/.test(v))t='host';
+  else if(/^\+?[\d\s\-().]{7,20}$/.test(v)&&v.replace(/\D/g,'').length>=7)t='phone';
+  else if(/^([a-z0-9-]+\.)+[a-z]{2,}$/i.test(v))t='domain';
+  const e=addEntity(t,v,{source:'manual'});if(e){const c=cur();delete c.view._laid}return e?t:null}
+
+/* ---------- Recon (infrastructure) ---------- */
+function vRecon(host){const c=cur();host.innerHTML=`<div class="h1">Infrastructure Recon</div>
+  <div class="card hot"><div class="corner"></div>
+   <label class="lb">Domain / email / IP</label>
+   <div class="row"><input class="in grow" id="rc-in" placeholder="example.com · user@example.com · 1.2.3.4" autocomplete="off" spellcheck="false" autocapitalize="off"><button class="btn pri" id="rc-go">RUN</button></div>
+   <p class="tiny muted mt">Runs DNS, mail-spoofing posture, certificate-log subdomains, WHOIS dates and network info — straight from your device, no keys.</p>
+  </div>
+  <div id="rc-out"></div>
+  <div class="h2">Breach exposure</div>
+  <div class="card"><label class="lb">Password to check (k-anonymity — never sent in clear)</label>
+   <div class="row"><input class="in grow" id="bp-in" type="password" placeholder="check a password you own" autocomplete="off"><button class="btn" id="bp-go">CHECK</button></div>
+   <div id="bp-out" class="mt tiny muted">Only a 5-character SHA-1 prefix leaves the phone. Use it on your own passwords.</div>
+  </div>`;
+  const run=async()=>{const v=$('#rc-in',host).value.trim();if(!v)return;const out=$('#rc-out',host);
+    if(/@/.test(v)){const e=addEntity('email',v,{source:'recon'});out.innerHTML='<div class="card"><span class="spin"></span> email footprint…</div>';const f=await emailFootprint(v).catch(()=>null);
+      out.innerHTML=`<div class="card hot"><div class="h2" style="margin-top:0">EMAIL · ${esc(v)}</div><dl class="kv"><dt>Domain</dt><dd>${esc(f&&f.domain||'')}</dd><dt>Gravatar</dt><dd>${f&&f.gravatar?'<span class="red">present</span>':'none'}</dd></dl>${f&&f.gravatar?`<img class="thumb mt" src="${f.gravatarImg}" referrerpolicy="no-referrer">`:''}<div class="mt"><button class="btn sm" id="rc-pivot">+ Pivot domain to graph</button></div></div>`;
+      $('#rc-pivot',out)&&($('#rc-pivot',out).onclick=()=>{if(f&&f.domain){addEntity('domain',f.domain,{from:e.id,rel:'mail',source:'email'});const c2=cur();delete c2.view._laid;toast('Added — see Graph')}});return}
+    if(/^(?:\d{1,3}\.){3}\d{1,3}$/.test(v)){const e=addEntity('host',v,{source:'recon'});out.innerHTML='<div class="card"><span class="spin"></span> network…</div>';const h=await hostIntel(v);
+      out.innerHTML=`<div class="card hot"><div class="h2" style="margin-top:0">HOST · ${esc(v)}</div>${h.net?`<dl class="kv"><dt>Org</dt><dd>${esc(h.net.org||h.net.name||'')}</dd><dt>Country</dt><dd>${esc(h.net.country||'')}</dd><dt>Type</dt><dd>${esc(h.net.type||'')}</dd><dt>Range</dt><dd>${esc(h.net.range||h.net.cidr||'')}</dd></dl>`:'<p class="small muted">No RDAP data.</p>'}${h.ptr&&h.ptr.length?`<p class="small mt">Reverse DNS: ${h.ptr.map(esc).join(', ')}</p>`:''}</div>`;if(h.net)e.data.net=h.net;save();return}
+    const dom=norm('domain',v);const e=addEntity('domain',dom,{source:'recon'});const c2=cur();delete c2.view._laid;
+    out.innerHTML='<div class="card"><span class="spin" id="rcs"></span> <span id="rcmsg">resolving…</span></div>';
+    const d=await domainIntel(dom,k=>{const m=$('#rcmsg',out);if(m)m.textContent='querying '+k.toUpperCase()}).catch(er=>({error:errMsg(er)}));
+    if(d.error){out.innerHTML=`<div class="card err">Error: ${esc(d.error)}</div>`;return}
+    e.data=Object.assign(e.data||{},{posture:d.postureLabel,postureScore:d.postureScore,mail:d.mailProvider,dnsHost:d.dnsHost,full:d});(d.a||[]).forEach(ip=>addEntity('host',ip,{from:e.id,rel:'A',source:'DNS'}));d.saas.forEach(s=>addEntity('finding',s+' (DNS-verified)',{from:e.id,source:'TXT',tags:['saas']}));if(d.rdap&&d.rdap.created)addEvent(d.rdap.created,'Registered: '+dom,d.rdap.registrar||'','DNS',e.id);
+    out.innerHTML=reconCard(dom,d);$('#rc-subs',out)&&($('#rc-subs',out).onclick=async b=>{b.target.disabled=true;b.target.textContent='querying crt.sh…';const r=await certSubs(dom);let n=0;r.subs.slice(0,120).forEach(s=>{if(s!==dom&&addEntity('subdomain',s,{from:e.id,rel:'sub',source:'crt.sh'}))n++});e.data.subCount=r.subs.length;const c3=cur();delete c3.view._laid;save();b.target.textContent=`${r.subs.length} found · ${n} new → Graph`;renderSubList(out,r.subs)})};
+  $('#rc-go',host).onclick=run;$('#rc-in',host).addEventListener('keydown',e=>{if(e.key==='Enter')run()});
+  $('#bp-go',host).onclick=async()=>{const pw=$('#bp-in',host).value;if(!pw)return;const o=$('#bp-out',host);o.innerHTML='<span class="spin"></span> checking…';try{const n=await pwnedPassword(pw);o.innerHTML=n?`<span class="red">⚠ Seen ${n.toLocaleString()} times in breaches — do not use this password.</span>`:'<span style="color:#7CFC9A">✓ Not found in known breach corpora.</span>'}catch(e){o.innerHTML='<span class="amb">'+esc(errMsg(e))+'</span>'}}}
+function reconCard(dom,d){const sc=['#7CFC9A','#9cff57','#ffd23f','#ffb020','#ffb020','#ff2233'][d.postureScore];
+  return`<div class="card hot"><div class="row between"><div class="h2" style="margin:0">DOMAIN · ${esc(dom)}</div><span class="tag" style="border-color:${sc};color:${sc}">${d.postureLabel}</span></div>
+   <dl class="kv mt"><dt>Mail</dt><dd>${esc(d.mailProvider)}</dd><dt>DNS host</dt><dd>${esc(d.dnsHost)}</dd>
+   <dt>SPF</dt><dd>${d.spf?esc(d.spf.slice(0,70)):'<span class="red">missing</span>'}</dd>
+   <dt>DMARC</dt><dd>${d.dmarcRec?esc('p='+(d.dmarcPolicy||'?')):'<span class="red">missing</span>'}</dd>
+   <dt>DKIM</dt><dd>${d.dkim.length?esc(d.dkim.join(', ')):'none on common selectors'}</dd>
+   ${d.rdap?`<dt>Registrar</dt><dd>${esc(d.rdap.registrar||'')}</dd><dt>Created</dt><dd>${esc(fmtD(d.rdap.created))}</dd><dt>Expires</dt><dd>${esc(fmtD(d.rdap.expires))}</dd>`:''}
+   ${d.a&&d.a.length?`<dt>A</dt><dd>${d.a.map(esc).join(', ')}</dd>`:''}${d.mx&&d.mx.length?`<dt>MX</dt><dd>${d.mx.map(esc).join('<br>')}</dd>`:''}</dl>
+   ${d.saas.length?`<p class="small mt">SaaS in use: ${d.saas.map(s=>`<span class="tag">${esc(s)}</span>`).join(' ')}</p>`:''}
+   ${d.postureWhy.length?`<details class="mt"><summary>Spoofing posture — ${d.postureWhy.length} issue(s)</summary><ul class="small" style="margin:6px 0;padding-left:18px">${d.postureWhy.map(w=>`<li class="amb">${esc(w)}</li>`).join('')}${d.postureGood.map(w=>`<li style="color:#7CFC9A">${esc(w)}</li>`).join('')}</ul></details>`:''}
+   <div class="mt"><button class="btn sm" id="rc-subs">▸ Enumerate subdomains (crt.sh)</button></div><div id="rc-sublist"></div>
+   ${d.errors.length?`<details class="mt"><summary>${d.errors.length} lookup note(s)</summary><p class="tiny muted">${d.errors.map(esc).join('<br>')}</p></details>`:''}</div>`}
+function renderSubList(out,subs){const el=$('#rc-sublist',out);if(!el)return;el.innerHTML=`<div class="mt tiny muted">${subs.length} unique names (added up to 120 to graph):</div><div class="mono-break tiny" style="max-height:200px;overflow:auto;margin-top:4px">${subs.slice(0,400).map(esc).join('<br>')}</div>`}
+
+/* ---------- Forensics ---------- */
+function vForensic(host){const c=cur();const imgs=ents('image');
+  host.innerHTML=`<div class="h1">Image Forensics</div>
+   <div class="card hot"><div class="corner"></div><label class="lb">Load image (stays on device)</label>
+    <input type="file" accept="image/*" id="fx-file" class="in"><p class="tiny muted mt">EXIF + GPS, device, timestamps, edit history, error-level analysis and a perceptual hash for spotting reused copies. HEIC must be converted to JPEG first.</p></div>
+   <div id="fx-out"></div>
+   ${imgs.length?`<div class="h2">Saved images (${imgs.length})</div><div class="gallery" id="fx-gal">${imgs.map(e=>`<img src="${e.data&&e.data.thumb||''}" data-id="${e.id}" title="${esc(e.value)}">`).join('')}</div>`:''}`;
+  $('#fx-file',host).onchange=e=>{const f=e.target.files[0];if(f)analyzeImage(f,host)};
+  $('#fx-gal',host)&&$$('#fx-gal img',host).forEach(im=>im.onclick=async()=>{const e=c.entities.find(x=>x.id===im.dataset.id);if(e&&e.data.fileId){const buf=await RX.getFile(e.data.fileId);if(buf){const blob=new Blob([buf]);analyzeImage(new File([blob],e.value,{type:'image/*'}),host,e)}}})}
+async function analyzeImage(file,host,existing){const out=$('#fx-out',host);out.innerHTML='<div class="card"><span class="spin"></span> reading…</div>';
+  try{const buf=await file.arrayBuffer();const meta=parseImageMeta(buf);const url=URL.createObjectURL(new Blob([buf],{type:file.type||'image/jpeg'}));
+    let img,dims=null;try{img=await loadImg(url);dims={w:img.naturalWidth,h:img.naturalHeight}}catch(e){out.innerHTML=`<div class="card err">${esc(e.message)}</div>`;return}
+    const fn=filenameIntel(file.name),xf=xmpFacts(meta.xmp),man=manipulationSignals(meta,file,dims);
+    const t=meta.tags;const gps=meta.gps;const thumb=await thumbData(img);const dh=dHash(img),ah=aHash(img);
+    const kv=[];const push=(k,v)=>{if(v!=null&&v!=='')kv.push([k,v])};
+    push('File',file.name);push('Format',meta.format);push('Size',dims?dims.w+' × '+dims.h:'');push('Bytes',file.size.toLocaleString());
+    push('Make',t.Make);push('Model',t.Model);push('Lens',t.LensModel||xf.Lens);push('Software',t.Software||xf.CreatorTool);push('Artist',t.Artist||xf.Creator);push('Copyright',t.Copyright||xf.Rights);
+    push('Taken',t.DateTimeOriginal);push('Digitized',t.DateTimeDigitized);push('Modified',t.DateTime||meta.png['Modified (tIME)']);push('TZ offset',t.OffsetTimeOriginal||t.OffsetTime);
+    if(t.FNumber)push('Exposure',[t.FNumber&&'f/'+t.FNumber,t.ExposureTime&&(t.ExposureTime<1?'1/'+Math.round(1/t.ExposureTime):t.ExposureTime+'s'),t.ISO&&'ISO '+t.ISO,t.FocalLength&&t.FocalLength+'mm'].filter(Boolean).join(' · '));
+    push('JPEG quality',meta.quality!=null?meta.quality+'%':'');push('Serial',t.BodySerialNumber||xf.Serial);push('Unique ID',t.ImageUniqueID||xf.DocumentID);push('Owner',t.CameraOwnerName);
+    if(xf.City||xf.Country)push('XMP place',[xf.City,xf.Country].filter(Boolean).join(', '));if(xf.EditHistory)push('Edit history',xf.EditHistory);if(xf.MotionPhoto)push('Motion photo',xf.MotionPhoto);
+    for(const k in meta.png)push('PNG:'+k,meta.png[k]);
+    out.innerHTML=`<div class="card hot"><div class="imgbox"><img src="${url}"></div>
+      ${fn?`<p class="small mt">Filename pattern: <span class="red">${esc(fn.src)}</span>${fn.date?' · '+esc(fn.date):''}</p>`:''}
+      ${gps?`<div class="card mt" style="background:#1a0306;border-color:#ff2233"><b class="red">◉ GPS LOCATION</b><dl class="kv mt"><dt>Lat, Lon</dt><dd>${gps.lat}, ${gps.lon}</dd>${gps.alt!=null?`<dt>Altitude</dt><dd>${gps.alt} m</dd>`:''}${gps.dir!=null?`<dt>Heading</dt><dd>${gps.dir}°</dd>`:''}${gps.date?`<dt>GPS time</dt><dd>${esc(gps.date)} ${esc(gps.time)}</dd>`:''}</dl><div class="row mt"><button class="btn sm" id="fx-map">Open map</button><button class="btn sm" id="fx-place">+ Place to graph</button></div></div>`:'<p class="small mt muted">No GPS in metadata.</p>'}
+      <div class="h2">Manipulation signals (score ${man.score})</div>${man.signals.map(([k,s])=>`<div class="mit"><b class="${k==='r'?'red':k==='a'?'amb':'muted'}">${k==='r'?'●':k==='a'?'▲':'○'}</b><span>${esc(s)}</span></div>`).join('')}
+      <div class="row mt"><button class="btn sm" id="fx-ela">Run ELA</button><button class="btn sm" id="fx-save">${existing?'Re-saved':'+ Save to case'}</button></div>
+      <div id="fx-ela-out"></div>
+      <div class="h2">Perceptual hash</div><p class="mono tiny mono-break">dHash ${dh}<br>aHash ${ah}</p>
+      ${existing?matchList(existing,dh):dupNote(dh)}
+      <details class="mt"><summary>All metadata (${kv.length})</summary><dl class="kv mt">${kv.map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(String(v).slice(0,160))}</dd>`).join('')}</dl>${meta.segments?`<p class="tiny muted mt">JPEG segments: ${meta.segments.join(' ')}</p>`:''}</details></div>`;
+    $('#fx-map',out)&&($('#fx-map',out).onclick=()=>openURL(`https://www.openstreetmap.org/?mlat=${gps.lat}&mlon=${gps.lon}#map=16/${gps.lat}/${gps.lon}`));
+    $('#fx-ela',out)&&($('#fx-ela',out).onclick=async ev=>{ev.target.disabled=true;ev.target.innerHTML='<span class="spin"></span>';const r=await elaCanvas(img);$('#fx-ela-out',out).innerHTML=`<div class="imgbox mt"></div><p class="tiny muted mt">Bright red = areas at a different compression level (possible edits). mean ${r.mean.toFixed(1)} · peak ${r.max}. ELA is a hint, not proof.</p>`;$('#fx-ela-out .imgbox',out).appendChild(r.canvas);ev.target.textContent='ELA done'});
+    const saveImg=async()=>{const fid=existing&&existing.data.fileId||uid();await RX.putFile(fid,new Uint8Array(buf));const data={fileId:fid,thumb,dhash:dh,ahash:ah,w:dims.w,h:dims.h,bytes:file.size,make:t.Make,model:t.Model,sw:t.Software||xf.CreatorTool,taken:t.DateTimeOriginal,manScore:man.score};
+      if(gps){data.gps=gps}const e=existing||addEntity('image',file.name,{source:'forensics',data});if(existing){Object.assign(existing.data,data);save()}
+      if(gps){const pl=addEntity('place',`${gps.lat}, ${gps.lon}`,{from:e.id,rel:'GPS',source:'EXIF',data:{lat:gps.lat,lon:gps.lon}});}
+      if(t.DateTimeOriginal){const iso=String(t.DateTimeOriginal).replace(/^(\d{4}):(\d{2}):(\d{2})/,'$1-$2-$3').replace(' ','T');addEvent(iso,'Photo taken: '+file.name,[t.Make,t.Model].filter(Boolean).join(' '),'EXIF',e.id)}
+      const c3=cur();delete c3.view._laid;toast('Saved to case');render()};
+    $('#fx-save',out)&&($('#fx-save',out).onclick=saveImg);$('#fx-place',out)&&($('#fx-place',out).onclick=saveImg);
+  }catch(e){out.innerHTML=`<div class="card err">Error: ${esc(e.message)}</div>`}}
+function dupNote(dh){const c=cur();const m=ents('image').map(e=>({e,d:hamming(dh,e.data&&e.data.dhash)})).filter(x=>x.d<=10&&x.e.data).sort((a,b)=>a.d-b.d);
+  if(!m.length)return'<p class="tiny muted">No near-duplicate among saved images.</p>';return`<p class="small red mt">⚠ Looks like saved image(s):</p>${m.slice(0,4).map(x=>`<p class="tiny">${esc(x.e.value)} — distance ${x.d} ${x.d<=4?'(near-identical)':'(similar)'}</p>`).join('')}`}
+function matchList(ex,dh){return dupNote(dh)}
+
+/* ---------- Dork pack ---------- */
+function vDork(host){const c=cur();host.innerHTML=`<div class="h1">Domain Dork Pack</div>
+  <div class="card hot"><div class="corner"></div><label class="lb">Domain</label>
+   <div class="row"><input class="in grow" id="dork-input" placeholder="example.com" autocomplete="off" spellcheck="false"><button class="btn pri" id="dork-run">BUILD</button></div>
+   <label class="lb">Engine</label><div class="chips" id="dork-eng">${Object.keys(ENGINES).map(k=>`<span class="chip ${S.settings.engine===k?'on':''}" data-eng="${k}">${ENGINES[k].n}</span>`).join('')}</div>
+   <p class="tiny muted mt">Attack-surface dorks for a domain you're authorised to assess. Tap one to run it in your browser, then mark hit or miss.</p></div>
+  <div id="dork-out"></div>`;
+  $('#dork-eng',host).onclick=e=>{const ch=e.target.closest('[data-eng]');if(ch){S.settings.engine=ch.dataset.eng;save();$$('#dork-eng .chip',host).forEach(x=>x.classList.toggle('on',x.dataset.eng===S.settings.engine))}};
+  const build=()=>{const d=norm('domain',$('#dork-input',host).value);if(!d)return;addEntity('domain',d,{source:'dork'});const c2=cur();delete c2.view._laid;
+    const eng=ENGINES[S.settings.engine];const list=domainDorks(d);
+    $('#dork-out',host).innerHTML=list.map((row,i)=>`<div class="dork" data-i="${i}"><div class="meta"><span>${esc(row[0])}</span></div><code>${esc(row[1])}</code><div class="row"><button class="btn xs" data-run="${i}">RUN ▸</button><button class="btn xs" data-copy="${i}">COPY</button><button class="btn xs" data-hit="${i}">✓ HIT</button><button class="btn xs" data-miss="${i}">✗</button></div></div>`).join('');
+    const o=$('#dork-out',host);o.onclick=ev=>{const b=ev.target.closest('button');if(!b)return;const run=b.dataset.run,cp=b.dataset.copy,hit=b.dataset.hit,miss=b.dataset.miss;
+      if(run!=null)openURL(eng.u+E(list[run][1]));if(cp!=null)copy(list[cp][1]);
+      if(hit!=null){const card=o.children[hit];card.className='dork st-hit';addEntity('finding',`Dork hit [${list[hit][0]}]: ${d}`,{source:'dork',notes:list[hit][1],tags:['dork',list[hit][0]]})}
+      if(miss!=null)o.children[miss].className='dork st-miss'}};
+  $('#dork-run',host).onclick=build;$('#dork-input',host).addEventListener('keydown',e=>{if(e.key==='Enter')build()})}
+
+/* ---------- Timeline ---------- */
+function vTimeline(host){const c=cur();const ev=[...c.events].sort((a,b)=>String(a.date).localeCompare(String(b.date)));
+  host.innerHTML=`<div class="h1">Timeline</div>${ev.length?`<div class="tl">${ev.map(e=>`<div class="tli"><div class="d">${esc(fmtD(e.date))} · ${esc(e.src)}</div><div class="t">${esc(e.title)}</div>${e.detail?`<div class="x">${esc(e.detail)}</div>`:''}</div>`).join('')}</div>`:'<div class="empty"><b>NO EVENTS</b>Run domain WHOIS, archive history or load a dated photo and events land here.</div>'}
+   <div class="mt"><button class="btn sm" id="tl-add">+ Manual event</button></div>`;
+  $('#tl-add',host).onclick=async()=>{const r=await modal({title:'Add event',body:`<label class="lb">Date</label><input class="in" name="d" type="date"><label class="lb">Title</label><input class="in" name="t"><label class="lb">Detail</label><input class="in" name="x">`,buttons:[{t:'Cancel',v:false},{t:'Add',v:true,cls:'pri'}]});if(r.v&&r.data.d&&r.data.t){addEvent(r.data.d,r.data.t,r.data.x,'manual');render()}}}
+
+/* ---------- More / report / settings ---------- */
+function vMore(host){const c=cur();host.innerHTML=`<div class="h1">Case & Tools</div>
+  <div class="card"><div class="row between"><div><b class="wht">${esc(c.name)}</b><div class="tiny muted">created ${esc(fmtD(c.created))}</div></div><button class="btn xs" id="m-rename">RENAME</button></div></div>
+  <div class="grid2">
+    <div class="tool" id="m-report"><i>▦</i><b>Report (PDF)</b><span>Full dossier → print to PDF</span></div>
+    <div class="tool" id="m-extract"><i>⛃</i><b>IOC Extractor</b><span>Pull indicators from pasted text</span></div>
+    <div class="tool" id="m-phone"><i>☏</i><b>Phone Analyzer</b><span>Country · carrier · format</span></div>
+    <div class="tool" id="m-export"><i>⤓</i><b>Backup / Export</b><span>Encrypted vault export</span></div>
+    <div class="tool" id="m-cases"><i>▤</i><b>Switch case</b><span>${S.cases.length} case(s)</span></div>
+    <div class="tool" id="m-set"><i>⚙</i><b>Settings</b><span>Lock · wipe · engine</span></div>
+  </div>
+  <div id="m-panel"></div>
+  <p class="tiny muted mt" style="line-height:1.5">Dark Raptor runs entirely on your device. Transforms query only open, keyless public sources (DNS-over-HTTPS, certificate logs, RDAP, archive.org, k-anonymity breach ranges). Use it only on assets and people you are authorised to assess.</p>`;
+  const P=$('#m-panel',host);
+  $('#m-rename',host).onclick=async()=>{const n=await ask('Rename case','Name',c.name);if(n){c.name=n;save();render()}};
+  $('#m-report',host).onclick=()=>buildReport(c);
+  $('#m-phone',host).onclick=()=>phonePanel(P);
+  $('#m-extract',host).onclick=()=>extractPanel(P);
+  $('#m-export',host).onclick=()=>exportPanel(P);
+  $('#m-cases',host).onclick=()=>casesPanel(P);
+  $('#m-set',host).onclick=()=>settingsPanel(P);}
+function phonePanel(P){P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">Phone Analyzer</div><div class="row"><input class="in grow" id="ph-in" placeholder="03XX XXXXXXX or +CC..." inputmode="tel"><button class="btn pri" id="ph-go">PARSE</button></div><div id="ph-out" class="mt"></div></div>`;
+  const run=()=>{const r=parsePhone($('#ph-in',P).value,S.settings.defaultCC);const o=$('#ph-out',P);if(!r){o.innerHTML='';return}
+    o.innerHTML=`<dl class="kv"><dt>Valid</dt><dd>${r.valid?'<span style="color:#7CFC9A">yes</span>':'<span class="red">no'+(r.reason?' — '+esc(r.reason):'')+'</span>'}</dd><dt>Country</dt><dd>${esc(r.country)} (+${r.cc})</dd><dt>Type</dt><dd>${esc(r.type)}</dd>${r.carrier?`<dt>Carrier</dt><dd>${esc(r.carrier)}</dd>`:''}${r.region?`<dt>Region</dt><dd>${esc(r.region)}</dd>`:''}<dt>E.164</dt><dd>${esc(r.e164)}</dd><dt>National</dt><dd>${esc(r.national||'')}</dd></dl>
+    ${r.variants&&r.variants.length?`<details class="mt"><summary>${r.variants.length} search variants</summary><p class="mono tiny mono-break mt">${r.variants.map(esc).join('<br>')}</p></details>`:''}
+    <div class="mt"><button class="btn sm" id="ph-add">+ Add to case</button></div>`;
+    $('#ph-add',P).onclick=()=>{const e=addEntity('phone',r.e164,{source:'phone',data:{country:r.country,carrier:r.carrier,type:r.type,region:r.region}});const c=cur();delete c.view._laid;toast('Added')}};
+  $('#ph-go',P).onclick=run;$('#ph-in',P).addEventListener('keydown',e=>{if(e.key==='Enter')run()})}
+function extractPanel(P){P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">IOC Extractor</div><textarea class="in" id="ex-in" placeholder="Paste any text, page, log or message. Indicators are pulled out on-device."></textarea><div class="row mt"><button class="btn pri" id="ex-go">EXTRACT</button></div><div id="ex-out" class="mt"></div></div>`;
+  $('#ex-go',P).onclick=()=>{const io=extractIOCs($('#ex-in',P).value);const map={email:'email',url:'url',domain:'domain',ip:'host',phone:'phone'};const o=$('#ex-out',P);
+    const groups=Object.entries(io).filter(([k,v])=>v.length);if(!groups.length){o.innerHTML='<p class="small muted">No indicators found.</p>';return}
+    o.innerHTML=groups.map(([k,v])=>`<div class="mt"><div class="tag">${k.toUpperCase()} · ${v.length}</div><div class="mono-break tiny mt">${v.map(x=>`<label style="display:block;margin:2px 0"><input type="checkbox" class="exck" data-k="${k}" value="${esc(x)}" checked> ${esc(x)}</label>`).join('')}</div></div>`).join('')+`<button class="btn pri full mt" id="ex-add">+ ADD SELECTED TO GRAPH</button>`;
+    $('#ex-add',P).onclick=()=>{let n=0;$$('.exck:checked',P).forEach(ck=>{const t=map[ck.dataset.k];if(t&&addEntity(t,ck.value,{source:'extractor'}))n++});const c=cur();delete c.view._laid;toast(n+' added to graph')}}}
+function exportPanel(P){P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">Backup</div><p class="small muted">Export the whole encrypted vault (all cases + images). The file stays encrypted with your key — it is useless without your password.</p><div class="row mt"><button class="btn pri" id="ex-bk">EXPORT VAULT</button><button class="btn" id="ex-rs">RESTORE</button></div><input type="file" id="ex-rsf" accept=".drvault,application/json" hidden><div class="mt"><button class="btn sm" id="ex-json">Export this case (readable JSON)</button></div></div>`;
+  $('#ex-bk',P).onclick=async()=>{const b=await RX.exportBackup();download(`dark-raptor-${new Date().toISOString().slice(0,10)}.drvault`,JSON.stringify(b),'application/json');toast('Encrypted backup saved')};
+  $('#ex-rs',P).onclick=()=>$('#ex-rsf',P).click();
+  $('#ex-rsf',P).onchange=async e=>{const f=e.target.files[0];if(!f)return;if(!await confirmBox('Restore vault','This replaces ALL current cases with the backup. Continue?',true))return;try{const o=JSON.parse(await f.text());await RX.importBackup(o);toast('Restored — reloading');setTimeout(()=>location.reload(),900)}catch(err){toast('Restore failed: '+err.message,'bad')}};
+  $('#ex-json',P).onclick=()=>{const c=cur();const clean=JSON.parse(JSON.stringify(c));clean.entities.forEach(e=>{if(e.data){delete e.data.thumb;delete e.data.fileId}});download(`case_${c.name.replace(/\W+/g,'_')}.json`,JSON.stringify(clean,null,2),'application/json')}}
+function casesPanel(P){P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">Cases</div>${S.cases.map(c=>`<div class="ent" data-cid="${c.id}"><span class="dot" style="color:${c.id===S.active?'#ff2233':'#4a3030'}"></span><div class="v">${esc(c.name)}<div class="s">${c.entities.length} entities · ${fmtD(c.created)}</div></div>${c.id===S.active?'<span class="tag r">ACTIVE</span>':''}</div>`).join('')}<div class="row mt"><button class="btn pri" id="c-new">+ NEW CASE</button><button class="btn bad" id="c-del">DELETE ACTIVE</button></div></div>`;
+  $$('[data-cid]',P).forEach(el=>el.onclick=()=>{S.active=el.dataset.cid;save();nav('graph')});
+  $('#c-new',P).onclick=async()=>{const n=await ask('New case','Name','Case '+(S.cases.length+1));if(n!=null){newCase(n||'Untitled');nav('graph')}};
+  $('#c-del',P).onclick=async()=>{if(S.cases.length<=1){toast('Keep at least one case','bad');return}if(await confirmBox('Delete case','Delete "'+cur().name+'" and all its data?',true)){const imgs=ents('image');for(const i of imgs)if(i.data&&i.data.fileId)await RX.delFile(i.data.fileId).catch(()=>{});S.cases=S.cases.filter(x=>x.id!==S.active);S.active=S.cases[0].id;save();nav('graph')}}}
+function settingsPanel(P){P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">Settings</div>
+  <label class="lb">Default country code (phone)</label><input class="in" id="st-cc" value="${esc(S.settings.defaultCC)}">
+  <label class="lb">Auto-lock after background (minutes, 0 = instant)</label><input class="in" id="st-al" type="number" min="0" value="${S.settings.autolock}">
+  <label class="lb" style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="st-sd" ${S.settings.sd?'checked':''}> Self-destruct vault after 10 wrong keys</label>
+  <div class="row mt"><button class="btn pri" id="st-save">SAVE</button><button class="btn" id="st-lock">LOCK NOW</button><button class="btn bad" id="st-wipe">WIPE VAULT</button></div></div>`;
+  $('#st-save',P).onclick=async()=>{S.settings.defaultCC=$('#st-cc',P).value.replace(/\D/g,'')||'92';S.settings.autolock=Math.max(0,+$('#st-al',P).value||0);S.settings.sd=$('#st-sd',P).checked;await flush();await RX.kvSet('sd',S.settings.sd);toast('Saved')};
+  $('#st-lock',P).onclick=async()=>{await flush();RX.lock()};
+  $('#st-wipe',P).onclick=async()=>{if(await confirmBox('WIPE EVERYTHING','This permanently erases the entire encrypted vault — every case and image. There is no undo.',true)){await RX.wipe();location.reload()}}}
+/* ================= report ================= */
+function buildReport(c){const S2=S;const by={};c.entities.forEach(e=>by[e.type]=(by[e.type]||0)+[e].length);
+  const domains=ents('domain'),hosts=ents('host'),subs=ents('subdomain'),emails=ents('email'),phones=ents('phone'),imgs=ents('image'),places=ents('place'),findings=ents('finding'),urls=ents('url');
+  const ev=[...c.events].sort((a,b)=>String(a.date).localeCompare(String(b.date)));
+  const weak=domains.filter(d=>d.data&&d.data.postureScore>=3);
+  const gpsImgs=imgs.filter(i=>i.data&&i.data.gps);
+  const analyst=S2.settings.analyst||'Dark Raptor';const date=fmtDT(now());
+  const row=(a,b)=>`<tr><td class="mono">${esc(a)}</td><td>${esc(b)}</td></tr>`;
+  const sec=(t,inner)=>inner?`<h2>${t}</h2>${inner}`:'';
+  const postureColor=s=>['#1a7f37','#5a9e00','#b58900','#d08700','#d08700','#c4001a'][s]||'#666';
+  let html=`<div class="pg cover"><span class="cls">CONFIDENTIAL</span><h1>${esc(c.name)}</h1><div class="sub">OSINT & INFRASTRUCTURE ASSESSMENT · DARK RAPTOR</div>
+    <table style="margin-top:28px;color:#eee"><tr><td style="border-color:#333;width:40%">Analyst</td><td style="border-color:#333">${esc(analyst)}</td></tr><tr><td style="border-color:#333">Generated</td><td style="border-color:#333">${esc(date)}</td></tr><tr><td style="border-color:#333">Case opened</td><td style="border-color:#333">${esc(fmtD(c.created))}</td></tr><tr><td style="border-color:#333">Entities / links</td><td style="border-color:#333">${c.entities.length} / ${c.links.length}</td></tr></table>
+    <p class="small" style="color:#aaa;margin-top:30px">Compiled from open, keyless public sources (DNS, certificate transparency, RDAP, web archive) and on-device file metadata analysis. For authorised assessment only.</p></div>`;
+
+  /* summary */
+  const bullets=[];
+  if(domains.length)bullets.push(`${domains.length} domain(s) assessed; ${weak.length} with weak email-spoofing posture.`);
+  if(subs.length)bullets.push(`${subs.length} subdomain(s) discovered via certificate transparency.`);
+  if(gpsImgs.length)bullets.push(`${gpsImgs.length} image(s) carry GPS coordinates.`);
+  if(emails.length)bullets.push(`${emails.length} email address(es) recorded.`);
+  if(findings.length)bullets.push(`${findings.length} finding(s) logged.`);
+  html+=`<div class="pg">${sec('Executive Summary',`<ul>${bullets.map(b=>`<li>${esc(b)}</li>`).join('')||'<li>No findings recorded yet.</li>'}</ul>`)}`;
+
+  /* email security table */
+  if(domains.length){const rows=domains.map(d=>{const f=d.data&&d.data.full;const p=d.data&&d.data.postureScore;return`<tr><td class="mono">${esc(d.value)}</td><td>${esc((d.data&&d.data.mail)||'—')}</td><td>${f?(f.spf?'yes':'<b style="color:#c4001a">no</b>'):'?'}</td><td>${f?(f.dmarcPolicy?'p='+f.dmarcPolicy:'<b style="color:#c4001a">none</b>'):'?'}</td><td>${f?(f.dkim.length?'yes':'no'):'?'}</td><td><span class="pill" style="background:${postureColor(p)}">${esc((d.data&&d.data.posture)||'—')}</span></td></tr>`}).join('');
+    html+=sec('Domain & Email-Spoofing Posture',`<table><tr><th>Domain</th><th>Mail</th><th>SPF</th><th>DMARC</th><th>DKIM</th><th>Posture</th></tr>${rows}</table>`);
+    weak.forEach(d=>{const w=d.data.full&&d.data.full.postureWhy||[];if(w.length)html+=`<h3>${esc(d.value)} — recommended hardening</h3><ul>${w.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`})}
+
+  if(subs.length)html+=sec(`Subdomains (${subs.length})`,`<p class="mono small">${subs.map(s=>esc(s.value)).join(' · ')}</p>`);
+  if(hosts.length)html+=sec('Hosts / IPs',`<table><tr><th>IP</th><th>Org / network</th><th>Country</th></tr>${hosts.map(h=>`<tr><td class="mono">${esc(h.value)}</td><td>${esc((h.data&&h.data.net&&(h.data.net.org||h.data.net.name))||'')}</td><td>${esc((h.data&&h.data.net&&h.data.net.country)||'')}</td></tr>`).join('')}</table>`);
+  html+=`</div>`;
+
+  /* identifiers */
+  if(emails.length||phones.length||urls.length){html+=`<div class="pg">`;
+    if(emails.length)html+=sec('Email Addresses',`<table><tr><th>Email</th><th>Source</th><th>Gravatar</th></tr>${emails.map(e=>`<tr><td class="mono">${esc(e.value)}</td><td>${esc(e.source)}</td><td>${e.data&&e.data.gravatar?'yes':'—'}</td></tr>`).join('')}</table>`);
+    if(phones.length)html+=sec('Phone Numbers',`<table><tr><th>Number</th><th>Country</th><th>Carrier / type</th></tr>${phones.map(p=>`<tr><td class="mono">${esc(p.value)}</td><td>${esc((p.data&&p.data.country)||'')}</td><td>${esc([(p.data&&p.data.carrier),(p.data&&p.data.type),(p.data&&p.data.region)].filter(Boolean).join(' · '))}</td></tr>`).join('')}</table>`);
+    if(urls.length)html+=sec('URLs / Pages',`<p class="mono small">${urls.map(u=>esc(u.value)).join('<br>')}</p>`);
+    html+=`</div>`}
+
+  /* images */
+  if(imgs.length){html+=`<div class="pg">${sec('Image Forensics',`<table><tr><th>File</th><th>Device</th><th>Taken</th><th>GPS</th><th>Manip.</th></tr>${imgs.map(i=>{const d=i.data||{};return`<tr><td>${esc(i.value)}</td><td>${esc([d.make,d.model].filter(Boolean).join(' ')||'—')}</td><td>${esc(d.taken||'—')}</td><td>${d.gps?esc(d.gps.lat+', '+d.gps.lon):'—'}</td><td>${d.manScore!=null?d.manScore:'—'}</td></tr>`}).join('')}</table>`)}`;
+    const gi=imgs.filter(i=>i.data&&i.data.thumb).slice(0,8);if(gi.length)html+=`<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">${gi.map(i=>`<img src="${i.data.thumb}" style="width:120px;border:1px solid #ccc">`).join('')}</div>`;
+    html+=`</div>`}
+
+  /* timeline + findings + graph */
+  html+=`<div class="pg">`;
+  if(ev.length)html+=sec('Timeline',`<table><tr><th>Date</th><th>Event</th><th>Source</th></tr>${ev.map(e=>`<tr><td class="mono">${esc(fmtD(e.date))}</td><td>${esc(e.title)}${e.detail?' — '+esc(e.detail):''}</td><td>${esc(e.src)}</td></tr>`).join('')}</table>`);
+  if(findings.length)html+=sec('Findings & Notes',`<ul>${findings.map(f=>`<li>${esc(f.value)}${f.notes?` <span class="mono small">(${esc(f.notes)})</span>`:''}</li>`).join('')}</ul>`);
+  const graphImg=window._graphPNG&&window._graphPNG();if(graphImg)html+=sec('Link Graph',`<img src="${graphImg}" style="width:100%;border:1px solid #ccc">`);
+  html+=`<h2>Methodology & Sources</h2><p class="small">Data gathered on-device via DNS-over-HTTPS (Cloudflare/Google), certificate transparency (crt.sh), RDAP (rdap.org), the Wayback Machine (archive.org) and HaveIBeenPwned k-anonymity password ranges. Image metadata parsed locally; no file left the device. Absence of evidence is not evidence of absence — metadata can be stripped or forged.</p>`;
+  html+=`<p class="small" style="margin-top:14px;color:#888">Generated by Dark Raptor · ${esc(date)} · Authorised assessment use only.</p></div>`;
+
+  let pr=$('#print');if(!pr){pr=document.createElement('div');pr.id='print';document.body.appendChild(pr)}pr.innerHTML=`<div class="rp">${html}</div>`;
+  const back=document.createElement('div');back.className='rp-wrap';back.innerHTML=`<div class="rp">${html}</div>`;
+  const bar=document.createElement('div');bar.className='rp-bar';bar.innerHTML=`<button class="btn grow" id="rp-close">CLOSE</button><button class="btn pri grow" id="rp-print">SAVE AS PDF / PRINT</button>`;
+  document.body.appendChild(back);document.body.appendChild(bar);document.body.style.overflow='hidden';
+  const close=()=>{back.remove();bar.remove();document.body.style.overflow=''};
+  $('#rp-close',bar).onclick=close;$('#rp-print',bar).onclick=()=>{window.print()}}
+
+/* graph snapshot for report (if graph was opened) */
+window._graphPNG=function(){const c=cur();if(!c||!c.view||!c.view.pos||!c.entities.length)return null;
+  try{const pos=c.view.pos;const N=c.entities.filter(e=>pos[e.id]);if(!N.length)return null;
+    let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;N.forEach(e=>{const p=pos[e.id];x0=Math.min(x0,p.x);y0=Math.min(y0,p.y);x1=Math.max(x1,p.x);y1=Math.max(y1,p.y)});
+    const pad=40,W=900,H=560;const bw=(x1-x0)||1,bh=(y1-y0)||1;const z=Math.min((W-pad*2)/bw,(H-pad*2)/bh);const ox=pad-x0*z+(W-pad*2-bw*z)/2,oy=pad-y0*z+(H-pad*2-bh*z)/2;
+    const cv=document.createElement('canvas');cv.width=W;cv.height=H;const x=cv.getContext('2d');x.fillStyle='#0a0505';x.fillRect(0,0,W,H);
+    const S=e=>({x:pos[e.id].x*z+ox,y:pos[e.id].y*z+oy});const set=new Set(N.map(e=>e.id));
+    x.strokeStyle='rgba(255,40,60,.35)';c.links.forEach(l=>{if(!set.has(l.a)||!set.has(l.b))return;const a=S({id:l.a}),b=S({id:l.b});x.beginPath();x.moveTo(a.x,a.y);x.lineTo(b.x,b.y);x.stroke()});
+    N.forEach(e=>{const p=S(e),t=TYPES[e.type];x.beginPath();x.arc(p.x,p.y,8,0,7);x.fillStyle=t.c;x.fill();x.fillStyle='#000';x.font='9px monospace';x.textAlign='center';x.fillText(t.i,p.x,p.y+3);x.fillStyle='#eee';x.font='9px monospace';x.fillText((e.value||'').slice(0,20),p.x,p.y+18)});
+    return cv.toDataURL('image/png')}catch(e){return null}};
+
+/* ================= boot / shell ================= */
+function shell(){document.getElementById('app').innerHTML=`
+  <div id="hdr"><div class="brand glitch"><svg viewBox="0 0 120 120"><path d="M30 86 C46 66 58 44 62 22 L67 24 C64 48 52 72 36 90 Z" fill="#ff2233"/><path d="M46 92 C62 72 72 50 76 28 L81 30 C78 54 68 78 52 96 Z" fill="#ff2233" opacity=".8"/></svg>RAPTOR</div>
+    <button class="casebtn" id="casebtn"><span class="tiny">CASE</span><b id="casebadge"></b></button>
+    <button class="ibtn" id="locknow" title="Lock"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></button></div>
+  <div id="view"></div>
+  <div id="nav">
+    <button data-v="graph" class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="5" cy="6" r="2.5"/><circle cx="19" cy="7" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M7 7l3 9M17 8l-4 8"/></svg>GRAPH</button>
+    <button data-v="recon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4-4"/></svg>RECON</button>
+    <button data-v="forensic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="11" r="2.5"/><path d="M3 17l5-4 4 3 3-2 6 4"/></svg>FORENSIC</button>
+    <button data-v="dork"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h16M4 18h10"/><circle cx="19" cy="18" r="2"/></svg>DORK</button>
+    <button data-v="timeline"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 7v5l3 2"/><circle cx="12" cy="12" r="8"/></svg>TIME</button>
+    <button data-v="more"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="6" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18" cy="12" r="1.6"/></svg>MORE</button>
+  </div>`;
+  $('#nav').addEventListener('click',e=>{const b=e.target.closest('button[data-v]');if(b)nav(b.dataset.v)});
+  $('#casebtn').onclick=()=>nav('more');
+  $('#locknow').onclick=async()=>{await flush();RX.lock()};
+  /* auto-lock */
+  let bgAt=0;document.addEventListener('visibilitychange',()=>{const mins=S.settings.autolock;if(document.hidden){bgAt=Date.now();flush()}else if(bgAt&&mins>=0){if(Date.now()-bgAt>=mins*60000){RX.lock()}bgAt=0}});
+}
+function emptyCase(){return`<div class="empty"><b>NO ACTIVE CASE</b><button class="btn pri mt" onclick="window._newCase()">+ CREATE CASE</button></div>`}
+window._newCase=async()=>{const n=await ask('New case','Name','Case 1');newCase(n||'Case 1');render()};
+
+/* go */
+if(!S.cases.length)newCase('Case 1');
+if(!S.active||!cur())S.active=S.cases[0].id;
+shell();nav('graph');
+addEventListener('resize',()=>{if(VIEW==='graph'&&window._graphRefresh)window._graphRefresh()});
+console.log('[Dark Raptor] online ·',S.cases.length,'case(s)');
+})();
