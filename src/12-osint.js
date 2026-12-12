@@ -72,6 +72,25 @@ function solarPosition(lat,lon,date){const rad=Math.PI/180,deg=180/Math.PI;
   if(isNaN(az))az=elev>0?180:0;if(ha>0)az=360-az;
   return{elevation:+elev.toFixed(1),azimuth:+((az)%360).toFixed(1),decl:+decl.toFixed(2)}}
 
+/* ---------- posting-pattern analysis (your own activity, self-audit) ---------- */
+function extractHandle(url){const s=String(url).trim();
+  const pats=[[/instagram\.com\/([A-Za-z0-9_.]{1,30})/i,'Instagram'],[/(?:twitter|x)\.com\/([A-Za-z0-9_]{1,15})/i,'X'],[/tiktok\.com\/@([A-Za-z0-9_.]{2,24})/i,'TikTok'],[/facebook\.com\/([A-Za-z0-9.]{3,50})/i,'Facebook'],[/threads\.net\/@([A-Za-z0-9_.]{1,30})/i,'Threads'],[/youtube\.com\/@([A-Za-z0-9_.-]{3,30})/i,'YouTube'],[/linkedin\.com\/in\/([A-Za-z0-9-_%]{3,100})/i,'LinkedIn']];
+  for(const[rx,net]of pats){const m=s.match(rx);if(m&&!['p','reel','explore','stories'].includes(m[1].toLowerCase()))return{net,handle:m[1]}}
+  const bare=s.replace(/^@/,'');if(/^[A-Za-z0-9_.]{2,30}$/.test(bare))return{net:'',handle:bare};return null}
+function postingPattern(text){const lines=String(text).split(/[\n,;]+/).map(x=>x.trim()).filter(Boolean);
+  const hours=new Array(24).fill(0),days=new Array(7).fill(0);let ok=0,bad=0,dated=0;const dayNm=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+  for(const l of lines){let d=null;
+    if(/^\d{10,13}$/.test(l)){d=new Date(l.length===13?+l:+l*1000)}
+    else if(/\d{4}-\d{2}-\d{2}/.test(l)||/\d{4}\/\d{2}\/\d{2}/.test(l)){d=new Date(l.replace(' ','T'))}
+    else{const m=l.match(/(\d{1,2}):(\d{2})\s*(am|pm)?/i);if(m){let h=+m[1];if(m[3]){const pm=/pm/i.test(m[3]);if(h===12)h=pm?12:0;else if(pm)h+=12}if(h<24){hours[h]++;ok++;continue}}}
+    if(d&&!isNaN(d)){hours[d.getHours()]++;days[d.getDay()]++;ok++;dated++}else bad++}
+  if(!ok)return null;
+  const peak=[...hours.keys()].sort((a,b)=>hours[b]-hours[a]).slice(0,3).filter(h=>hours[h]>0);
+  let qStart=0,qMin=Infinity;for(let s=0;s<24;s++){let sum=0;for(let k=0;k<6;k++)sum+=hours[(s+k)%24];if(sum<qMin){qMin=sum;qStart=s}}
+  const topDay=dated?dayNm[[...days.keys()].sort((a,b)=>days[b]-days[a])[0]]:'';
+  const fmtH=h=>String(h).padStart(2,'0')+':00';
+  return{hours,days,ok,bad,dated,peak,quiet:{start:qStart,end:(qStart+6)%24},topDay,fmtH,dayNm}}
+
 /* ---------- MAC OUI (curated common vendors) ---------- */
 const OUI={'001A11':'Google','3C5AB4':'Google','F4F5E8':'Google','DA A1 19':'Google','001124':'Apple','F0DBF8':'Apple','A45E60':'Apple','D0E140':'Apple','3C0754':'Apple','F0B479':'Apple','A8667F':'Apple','BCE143':'Apple','04D3CF':'Apple','E0ACCB':'Apple','001377':'Samsung','5CF6DC':'Samsung','E8508B':'Samsung','C01885':'Samsung','D0176A':'Samsung','4C6641':'Samsung','78F882':'Samsung','001E10':'Huawei','48435A':'Huawei','E0191D':'Huawei','0C37DC':'Huawei','ACE215':'Huawei','286ED4':'Huawei','FC64BA':'Xiaomi','64CC2E':'Xiaomi','7451BA':'Xiaomi','286C07':'Xiaomi','F8A45F':'Xiaomi','98FAE3':'Xiaomi','000C29':'VMware','005056':'VMware','080027':'VirtualBox','525400':'QEMU/KVM','001C42':'Parallels','B827EB':'Raspberry Pi','DCA632':'Raspberry Pi','E45F01':'Raspberry Pi','D83ADD':'Raspberry Pi','2CCF67':'Raspberry Pi','18FE34':'Espressif (ESP)','5CCF7F':'Espressif','A020A6':'Espressif','246F28':'Espressif','3C71BF':'Espressif','001B63':'Cisco','00000C':'Cisco','E0D173':'Cisco','00D0B7':'Intel','001517':'Intel','3448ED':'Dell','B8CA3A':'Dell','18DBF2':'Dell','001A4B':'HP','3863BB':'HP','001E0B':'HP','0017FA':'Microsoft','001DD8':'Microsoft','C83F26':'Netgear','A040A0':'Netgear','9C3DCF':'Netgear','503EAA':'TP-Link','EC086B':'TP-Link','B0487A':'TP-Link','1C61B4':'TP-Link','FC7516':'Ubiquiti','802AA8':'Ubiquiti','24A43C':'Ubiquiti','788A20':'Ubiquiti','000E8F':'Sony','FCF152':'Sony','001315':'LG','00E091':'LG','647033':'LG','0050F2':'Microsoft','001F3B':'Intel','7CD1C3':'Amazon','FC65DE':'Amazon','44650D':'Amazon','68375A':'Amazon','0024E4':'Withings','ACBC32':'Apple','D4619D':'Apple','001A79':'TiVo','FCFBFB':'Cisco Meraki','E0CB4E':'ASUSTek','AC220B':'ASUSTek','04D9F5':'ASUSTek','2C56DC':'ASUSTek'};
 function macInfo(raw){const hex=String(raw).replace(/[^0-9a-fA-F]/g,'').toUpperCase();if(hex.length<6)return{valid:false};
