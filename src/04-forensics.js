@@ -15,7 +15,8 @@ function readTiff(dv,start,out){if(start+8>dv.byteLength)return;const bo=dv.getU
     for(let i=0;i<n;i++){const e=off+2+i*12;if(start+e+12>dv.byteLength)break;const tag=g16(e),type=g16(e+2),count=g32(e+4);
       if(map===EXT&&tag===0x8769){walk(g32(e+8),EXT,dst,depth+1);continue}
       if(map===EXT&&tag===0x8825){out.gpsRaw=out.gpsRaw||{};walk(g32(e+8),GPT,out.gpsRaw,depth+1);continue}
-      const nm=map[tag];if(!nm)continue;try{const v=val(type,count,e+8);if(v!==null&&v!==''&&!(nm in dst))dst[nm]=v}catch(_){}}};
+      const nm=map[tag];if(!nm){if(map===EXT){try{const v=val(type,count,e+8);if(v!==null&&v!==''&&(typeof v==='number'||typeof v==='string')){out.rawTags=out.rawTags||{};const key='0x'+tag.toString(16).padStart(4,'0');if(!(key in out.rawTags)&&Object.keys(out.rawTags).length<120)out.rawTags[key]=String(v).slice(0,80)}}catch(_){}}continue}
+      try{const v=val(type,count,e+8);if(v!==null&&v!==''&&!(nm in dst))dst[nm]=v}catch(_){}}};
   walk(g32(4),EXT,out.tags,0);
   try{const ifd0=g32(4),n0=g16(ifd0),nextOff=g32(ifd0+2+n0*12);
     if(nextOff&&start+nextOff+2<=dv.byteLength){const n1=g16(nextOff);let tOff=0,tLen=0;
@@ -33,6 +34,7 @@ function parseImageMeta(buf){const dv=new DataView(buf);const out={tags:{},forma
       if(m===0xFFED)out.iptc=true;if(m===0xFFEE)out.adobe=true;if(m===0xFFE2&&bstr(dv,off+4,11)==='ICC_PROFILE'){const desc=bstr(dv,off+18,Math.min(len,400)).match(/(Display P3|sRGB[^\0]{0,20}|Adobe RGB[^\0]{0,10})/);if(desc)out.icc=desc[1]}
       if(m===0xFFDB&&out.quality==null){let p=off+4;const end=off+2+len;while(p<end){const pq=dv.getUint8(p)>>4,tq=dv.getUint8(p)&15;const vals=[];for(let i=0;i<64;i++)vals.push(pq?dv.getUint16(p+1+i*2):dv.getUint8(p+1+i));
           if(tq===0){let s=0;for(let i=0;i<64;i++)s+=vals[i]*100/STD_LUM[ZZ[i]];const sc=s/64;out.quality=Math.round(clamp(sc<=100?(200-sc)/2:5000/sc,1,100));break}p+=1+64*(pq?2:1)}}
+      if(m>=0xFFC0&&m<=0xFFC3){out.precision=dv.getUint8(off+4);const nc=dv.getUint8(off+9);if(nc>=1){const samp=dv.getUint8(off+11),Hy=samp>>4,Vy=samp&15;out.subsampling=(Hy===2&&Vy===2)?'4:2:0':(Hy===2&&Vy===1)?'4:2:2':(Hy===1&&Vy===1)?'4:4:4':Hy+'x'+Vy;out.sof=(m===0xFFC2?'progressive':'baseline');out.components=nc}}
       if(m===0xFFDA)break;off+=2+len}}
   else if(dv.getUint32(0)===0x89504E47){out.format='PNG';let off=8;while(off+12<=dv.byteLength){const len=dv.getUint32(off),type=bstr(dv,off+4,4);
       if(type==='tEXt'||type==='iTXt'||type==='zTXt'){const s=bstr(dv,off+8,Math.min(len,20000));const i=s.indexOf('\0');const k=s.slice(0,i);let v=s.slice(i+1);if(type==='iTXt')v=v.replace(/^[\0\x01][\0\x01]?[^\0]*\0[^\0]*\0/,'');if(k==='XML:com.adobe.xmp')out.xmp=v;else out.png[k]=v.replace(/[^\x20-\x7e\n]/g,'').slice(0,400)}

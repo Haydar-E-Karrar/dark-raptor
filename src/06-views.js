@@ -141,26 +141,45 @@ async function analyzeImage(file,host,existing){const out=$('#fx-out',host);out.
     app.embeds.forEach(em=>{man.signals.unshift(['r',`Embedded ${em.name} signature at offset ${em.offset} — polyglot / hidden archive`]);man.score+=2});
     let embThumb=null;if(meta._thumb){try{embThumb=URL.createObjectURL(new Blob([new Uint8Array(buf,meta._thumb.pos,meta._thumb.len)],{type:'image/jpeg'}))}catch(e){}}
     const t=meta.tags;const gps=meta.gps;const thumb=await thumbData(img);const dh=dHash(img),ah=aHash(img);
+    const prov=aiProvenance(meta,buf);
+    if(t.PixelXDimension&&dims&&Math.abs(+t.PixelXDimension-dims.w)>2){man.signals.push(['a',`EXIF records ${t.PixelXDimension}×${t.PixelYDimension} but the file decodes to ${dims.w}×${dims.h} — resized or re-saved after capture`]);man.score+=1}
+    if(gps&&gps.date&&t.DateTimeOriginal){const gd=gps.date.replace(/:/g,'-').slice(0,10),ed=String(t.DateTimeOriginal).replace(/:/g,'-').slice(0,10);if(gd&&ed&&gd!==ed){man.signals.push(['a',`GPS date (${gd}) differs from capture date (${ed})`]);man.score+=1}}
+    if((t.Software||'')&&/photoshop|gimp|lightroom|snapseed|picsart/i.test(t.Software||'')&&t.Make)man.signals.push(['a',`Camera photo (${t.Make}) last written by ${t.Software}`]);
     const kv=[];const push=(k,v)=>{if(v!=null&&v!=='')kv.push([k,v])};
     push('File',file.name);push('Format',meta.format);push('Size',dims?dims.w+' × '+dims.h:'');push('Bytes',file.size.toLocaleString());
     push('Make',t.Make);push('Model',t.Model);push('Lens',t.LensModel||xf.Lens);push('Software',t.Software||xf.CreatorTool);push('Artist',t.Artist||xf.Creator);push('Copyright',t.Copyright||xf.Rights);
     push('Taken',t.DateTimeOriginal);push('Digitized',t.DateTimeDigitized);push('Modified',t.DateTime||meta.png['Modified (tIME)']);push('TZ offset',t.OffsetTimeOriginal||t.OffsetTime);
     if(t.FNumber)push('Exposure',[t.FNumber&&'f/'+t.FNumber,t.ExposureTime&&(t.ExposureTime<1?'1/'+Math.round(1/t.ExposureTime):t.ExposureTime+'s'),t.ISO&&'ISO '+t.ISO,t.FocalLength&&t.FocalLength+'mm'].filter(Boolean).join(' · '));
-    push('JPEG quality',meta.quality!=null?meta.quality+'%':'');push('Serial',t.BodySerialNumber||xf.Serial);push('Unique ID',t.ImageUniqueID||xf.DocumentID);push('Owner',t.CameraOwnerName);
+    push('JPEG quality',meta.quality!=null?meta.quality+'%':'');push('JPEG mode',meta.sof);push('Chroma',meta.subsampling);push('Serial',t.BodySerialNumber||xf.Serial);push('Unique ID',t.ImageUniqueID||xf.DocumentID);push('Owner',t.CameraOwnerName);
     if(xf.City||xf.Country)push('XMP place',[xf.City,xf.Country].filter(Boolean).join(', '));if(xf.EditHistory)push('Edit history',xf.EditHistory);if(xf.MotionPhoto)push('Motion photo',xf.MotionPhoto);
     for(const k in meta.png)push('PNG:'+k,meta.png[k]);
     out.innerHTML=`<div class="card hot"><div class="imgbox"><img src="${url}"></div>
+      ${prov.ai.length?`<div class="card mt" style="background:#1a0306;border-color:#ff2233"><b class="red">⚠ AI-GENERATED / AI-EDITED</b><div class="small mt">Signatures: ${prov.ai.map(esc).join(', ')}</div>${prov.prompt?`<details class="mt"><summary>Embedded prompt / parameters</summary><div class="mono tiny mono-break mt">${esc(prov.prompt)}</div></details>`:''}</div>`:''}
+      ${prov.c2pa?`<p class="small mt amb">◆ C2PA / Content Credentials manifest present — this file carries signed provenance.</p>`:''}
       ${fn?`<p class="small mt">Filename pattern: <span class="red">${esc(fn.src)}</span>${fn.date?' · '+esc(fn.date):''}</p>`:''}
       ${gps?`<div class="card mt" style="background:#1a0306;border-color:#ff2233"><b class="red">◉ GPS LOCATION</b><dl class="kv mt"><dt>Lat, Lon</dt><dd>${gps.lat}, ${gps.lon}</dd>${gps.alt!=null?`<dt>Altitude</dt><dd>${gps.alt} m</dd>`:''}${gps.dir!=null?`<dt>Heading</dt><dd>${gps.dir}°</dd>`:''}${gps.date?`<dt>GPS time</dt><dd>${esc(gps.date)} ${esc(gps.time)}</dd>`:''}</dl><div class="row mt"><button class="btn sm" id="fx-map">Open map</button><button class="btn sm" id="fx-place">+ Place to graph</button></div></div>`:'<p class="small mt muted">No GPS in metadata.</p>'}
       <div class="h2">Manipulation signals (score ${man.score})</div>${man.signals.map(([k,s])=>`<div class="mit"><b class="${k==='r'?'red':k==='a'?'amb':'muted'}">${k==='r'?'●':k==='a'?'▲':'○'}</b><span>${esc(s)}</span></div>`).join('')}
-      <div class="row mt"><button class="btn sm" id="fx-ela">Run ELA</button><button class="btn sm" id="fx-save">${existing?'Re-saved':'+ Save to case'}</button></div>
+      <div class="h2">Tamper analysis</div>
+      <p class="tiny muted">Each runs on-device. These are hints, not proof — read them together, not alone.</p>
+      <div class="row wrap mt"><button class="btn sm" id="fx-ela">ELA</button><button class="btn sm" id="fx-noise">Noise map</button><button class="btn sm" id="fx-lsb">LSB plane</button><button class="btn sm" id="fx-clone">Clone detect</button><button class="btn sm" id="fx-hist">Histogram</button></div>
       <div id="fx-ela-out"></div>
-      ${embThumb?`<div class="h2">Embedded camera thumbnail</div><div class="imgbox" style="max-width:220px"><img src="${embThumb}"></div><p class="tiny muted mt">The camera's own preview, stored in EXIF. If it shows more than the main image, the photo was cropped after capture.</p>`:''}
+      ${embThumb?`<div class="h2">Embedded camera thumbnail</div><div class="imgbox" style="max-width:220px"><img src="${embThumb}"></div><p class="tiny muted mt" id="fx-thumbv">The camera's own preview, stored in EXIF.</p>`:''}
       <div class="h2">Perceptual hash</div><p class="mono tiny mono-break">dHash ${dh}<br>aHash ${ah}</p>
       ${existing?matchList(existing,dh):dupNote(dh)}
-      <details class="mt"><summary>All metadata (${kv.length})</summary><dl class="kv mt">${kv.map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(String(v).slice(0,160))}</dd>`).join('')}</dl>${meta.segments?`<p class="tiny muted mt">JPEG segments: ${meta.segments.join(' ')}</p>`:''}</details></div>`;
+      <div class="row mt"><button class="btn sm" id="fx-save">${existing?'Re-saved':'+ Save to case'}</button></div>
+      <details class="mt"><summary>All metadata (${kv.length})</summary><dl class="kv mt">${kv.map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(String(v).slice(0,160))}</dd>`).join('')}</dl>
+        ${meta.rawTags?`<div class="h2">Raw EXIF tags (${Object.keys(meta.rawTags).length})</div><dl class="kv">${Object.entries(meta.rawTags).map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>`:''}
+        ${meta.xmp?`<details class="mt"><summary>Raw XMP</summary><pre class="mono tiny mono-break" style="white-space:pre-wrap">${esc(meta.xmp.slice(0,4000))}</pre></details>`:''}
+        ${meta.segments?`<p class="tiny muted mt">JPEG segments: ${meta.segments.join(' ')}</p>`:''}</details></div>`;
     $('#fx-map',out)&&($('#fx-map',out).onclick=()=>openURL(`https://www.openstreetmap.org/?mlat=${gps.lat}&mlon=${gps.lon}#map=16/${gps.lat}/${gps.lon}`));
-    $('#fx-ela',out)&&($('#fx-ela',out).onclick=async ev=>{ev.target.disabled=true;ev.target.innerHTML='<span class="spin"></span>';const r=await elaCanvas(img);$('#fx-ela-out',out).innerHTML=`<div class="imgbox mt"></div><p class="tiny muted mt">Bright red = areas at a different compression level (possible edits). mean ${r.mean.toFixed(1)} · peak ${r.max}. ELA is a hint, not proof.</p>`;$('#fx-ela-out .imgbox',out).appendChild(r.canvas);ev.target.textContent='ELA done'});
+    const mount=(title,canvas,note)=>{const o=$('#fx-ela-out',out);o.innerHTML=`<div class="h2">${esc(title)}</div><div class="imgbox mt"></div><p class="tiny muted mt">${esc(note)}</p>`;$('#fx-ela-out .imgbox',out).appendChild(canvas)};
+    const runBtn=(id,fn,heavy)=>{const btn=$('#'+id,out);if(!btn)return;btn.onclick=ev=>{const lbl=ev.target.textContent;ev.target.disabled=true;ev.target.innerHTML='<span class="spin"></span>';setTimeout(async()=>{try{await fn(mount)}catch(e){toast(e.message,'bad')}ev.target.disabled=false;ev.target.textContent=lbl},heavy?30:0)}};
+    runBtn('fx-ela',async m=>{const r=await elaCanvas(img);m('Error-level analysis',r.canvas,`Bright red = different compression level (possible edits). mean ${r.mean.toFixed(1)} · peak ${r.max}.`)});
+    runBtn('fx-noise',async m=>{const r=noiseResidual(img);m('Noise residual',r.canvas,r.verdict+` (variation ${r.uniformity.toFixed(2)})`)},true);
+    runBtn('fx-lsb',async m=>{const r=lsbPlane(img);m('LSB bit-plane',r.canvas,r.verdict)},true);
+    runBtn('fx-clone',async m=>{const r=cloneDetect(img);m('Copy-move / clone detection',r.canvas,`${r.count} duplicated block pair(s) — ${r.verdict}`)},true);
+    runBtn('fx-hist',async m=>{const r=histogram(img);m('Histogram (RGB)',r.canvas,`Clipping: ${r.clipLow}% pure black, ${r.clipHigh}% pure white.`)});
+    if(embThumb)thumbCompare(img,embThumb).then(v=>{const el=$('#fx-thumbv',out);if(v&&el)el.innerHTML=(v.dist>22?'<span class="red">':'<span>')+esc(v.verdict)+` (hash distance ${v.dist})</span>`});
     const saveImg=async()=>{const fid=existing&&existing.data.fileId||uid();await RX.putFile(fid,new Uint8Array(buf));const data={fileId:fid,thumb,dhash:dh,ahash:ah,w:dims.w,h:dims.h,bytes:file.size,make:t.Make,model:t.Model,sw:t.Software||xf.CreatorTool,taken:t.DateTimeOriginal,manScore:man.score};
       if(gps){data.gps=gps}const e=existing||addEntity('image',file.name,{source:'forensics',data});if(existing){Object.assign(existing.data,data);save()}
       if(gps){const pl=addEntity('place',`${gps.lat}, ${gps.lon}`,{from:e.id,rel:'GPS',source:'EXIF',data:{lat:gps.lat,lon:gps.lon}});}
