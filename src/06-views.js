@@ -269,7 +269,7 @@ function vMore(host){const c=cur();host.innerHTML=`<div class="h1">Case & Tools<
     <div class="tool" id="m-qr"><i>▦</i><b>QR Generator</b><span>Link · WiFi · contact · more</span></div>
     <div class="tool" id="m-foot"><i>⦿</i><b>My Footprint</b><span>Find & remove your exposure</span></div>
     <div class="tool" id="m-social"><i>◍</i><b>Social Self-Check</b><span>Your handle · posting pattern</span></div>
-    <div class="tool" id="m-res"><i>⛨</i><b>Defensive Resources</b><span>Protect yourself · tripwires</span></div>
+    <div class="tool" id="m-res"><i>⛨</i><b>Toolkit</b><span>Vetted OSINT & privacy links</span></div>
     <div class="tool" id="m-iocexp"><i>⇪</i><b>Export IOCs</b><span>CSV · MISP · STIX</span></div>
     <div class="tool" id="m-export"><i>⤓</i><b>Backup / Vault</b><span>Encrypted export</span></div>
     <div class="tool" id="m-cases"><i>▤</i><b>Switch case</b><span>${S.cases.length} case(s)</span></div>
@@ -377,18 +377,48 @@ const BROKERS=[
   ['Radaris','https://radaris.com/control/privacy'],['PeekYou','https://www.peekyou.com/about/contact/optout/'],
   ['Nuwber','https://nuwber.com/removal/link'],['USPhoneBook','https://www.usphonebook.com/opt-out'],
   ['InstantCheckmate','https://www.instantcheckmate.com/opt-out/'],['Pipl','https://pipl.com/personal-information-removal-request']];
-function resourcesPanel(P){const items=[
-  ['Have I Been Pwned','Check if YOUR email is in a breach','https://haveibeenpwned.com/'],
-  ['Canary Tokens','Plant free tripwire tokens that alert you if someone opens your file or link','https://canarytokens.org/'],
-  ['What is my IP','See your own public IP and what it reveals','https://whatismyipaddress.com/'],
-  ['Google: Results about you','Find and request removal of your info from Google','https://myactivity.google.com/results-about-you'],
-  ['Firefox Monitor','Breach monitoring for your own email','https://monitor.mozilla.org/'],
-  ['Google Account Security Checkup','Review devices, sessions and 2FA on your account','https://myaccount.google.com/security-checkup'],
-  ['Have I Been Pwned — Passwords','Check a password against breaches (also built into Recon)','https://haveibeenpwned.com/Passwords']];
-  P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">Defensive Resources</div>
-   <p class="small muted">The self-protection tools from your list — these defend <b>you</b>, not target others.</p>
-   ${items.map(it=>`<div class="mit" style="align-items:flex-start"><b class="red" style="width:auto">⛨</b><div class="grow"><div class="wht small">${esc(it[0])}</div><div class="tiny muted">${esc(it[1])}</div></div><button class="btn xs" data-open="${esc(it[2])}">OPEN ▸</button></div>`).join('')}
-   <p class="tiny muted mt">The targeting and lookup services from the rest of that list aren't included — they identify and track other people, and the SIM/CNIC ones run on leaked citizen data.</p></div>`;scrollP(P);
+const TOOLKIT=[
+  ['Your exposure','Audit what is public about you',[
+    ['Have I Been Pwned','Is your email in a breach','https://haveibeenpwned.com/'],
+    ['HIBP Passwords','Check a password (also in Recon)','https://haveibeenpwned.com/Passwords'],
+    ['Firefox Monitor','Ongoing breach alerts for your email','https://monitor.mozilla.org/'],
+    ['Have I Been Ransomed','Your email/domain in ransomware leaks','https://haveibeenransom.com/'],
+    ['Google: Results about you','Find & request removal from Google','https://myactivity.google.com/results-about-you']]],
+  ['Device & browser privacy','See what your own device leaks',[
+    ['What is my IP','Your public IP and what it shows','https://whatismyipaddress.com/'],
+    ['BrowserLeaks','Everything your browser exposes','https://browserleaks.com/'],
+    ['EFF Cover Your Tracks','Browser fingerprint / tracker test','https://coveryourtracks.eff.org/'],
+    ['Google Security Checkup','Devices, sessions and 2FA on your account','https://myaccount.google.com/security-checkup']]],
+  ['Set traps','Catch intruders',[
+    ['Canary Tokens','Free tripwire tokens that alert you if opened','https://canarytokens.org/']]],
+  ['Domain & infrastructure','For assets you own or are authorised to test',[
+    ['crt.sh','Certificate transparency / subdomains','https://crt.sh/'],
+    ['DNSDumpster','DNS + subdomain map','https://dnsdumpster.com/'],
+    ['ViewDNS','DNS, WHOIS, reverse IP tools','https://viewdns.info/'],
+    ['SecurityTrails','DNS history & infrastructure','https://securitytrails.com/'],
+    ['BuiltWith','Tech stack of a site','https://builtwith.com/'],
+    ['MXToolbox','Mail, SPF, DMARC, blacklist checks','https://mxtoolbox.com/'],
+    ['Shodan','Internet-exposed devices & services','https://www.shodan.io/'],
+    ['Censys','Hosts, certs and exposure search','https://search.censys.io/']]],
+  ['Threat & reputation','Check if something is malicious',[
+    ['VirusTotal','Scan a file, URL, domain or IP','https://www.virustotal.com/'],
+    ['URLScan','Safely inspect what a URL loads','https://urlscan.io/'],
+    ['AbuseIPDB','Is an IP a known abuser','https://www.abuseipdb.com/'],
+    ['Cisco Talos','Domain / IP reputation','https://talosintelligence.com/reputation_center']]],
+  ['Media verification','Confirm a photo or video',[
+    ['FotoForensics','ELA and metadata on an image','https://fotoforensics.com/'],
+    ['Forensically','Clone, noise and level analysis','https://29a.ch/photo-forensics/'],
+    ['WeVerify / InVID','Video keyframe & reverse search','https://weverify.eu/tools/'],
+    ['TinEye','Reverse image search (also in Forensics)','https://tineye.com/']]],
+  ['Learning & reference','Sharpen the tradecraft',[
+    ['MITRE ATT&CK','Adversary technique catalogue','https://attack.mitre.org/'],
+    ['OWASP','Web security knowledge base','https://owasp.org/'],
+    ['Pentester','Security testing resources','https://pentester.com/']]]];
+function resourcesPanel(P){P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">Toolkit</div>
+   <p class="small muted">Vetted, publicly available tools for auditing <b>your own</b> exposure, infrastructure you're authorised to test, and files or media. Each opens in your browser.</p>
+   ${TOOLKIT.map(cat=>`<details class="mt" open><summary>${esc(cat[0])} <span class="tiny muted">— ${esc(cat[1])}</span></summary>
+     ${cat[2].map(t=>`<div class="mit" style="align-items:flex-start"><b class="red" style="width:auto">▸</b><div class="grow"><div class="wht small">${esc(t[0])}</div><div class="tiny muted">${esc(t[1])}</div></div><button class="btn xs" data-open="${esc(t[2])}">OPEN</button></div>`).join('')}</details>`).join('')}
+   <p class="tiny muted mt">Built into the app already: metadata/EXIF forensics, reverse-image launchers, domain dorking, breach-password check, phone and IP lookup. Left out on purpose: people-search, facial recognition, photo-geolocation of people and the leaked CNIC/SIM services — those target others or use stolen data.</p></div>`;scrollP(P);
   P.addEventListener('click',ev=>{const o=ev.target.closest('[data-open]');if(o){ev.preventDefault();openURL(o.dataset.open)}});}
 function socialPanel(P){const c=cur();
   P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">Social Self-Check</div>
