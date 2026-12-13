@@ -43,7 +43,7 @@ let VIEW='graph';
 function nav(v){VIEW=v;$$('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));render()}
 function render(){const c=cur();const host=$('#view');if(!host)return;host.scrollTop;
   if(!c){host.innerHTML=emptyCase();return}
-  ({graph:vGraph,recon:vRecon,forensic:vForensic,dork:vDork,timeline:vTimeline,more:vMore})[VIEW](host);
+  (({graph:vGraph,recon:vRecon,forensic:vForensic,dork:vDork,timeline:vTimeline,tools:vTools,shield:vShield,toolkit:vToolkit,more:vTools})[VIEW]||vGraph)(host);
   $('#casebadge')&&($('#casebadge').textContent=c.name)}
 
 function statBar(c){const by={};c.entities.forEach(e=>by[e.type]=(by[e.type]||0)+1);
@@ -67,6 +67,7 @@ function vRecon(host){const c=cur();host.innerHTML=`<div class="h1">Infrastructu
    <label class="lb">Domain / email / IP</label>
    <div class="row"><input class="in grow" id="rc-in" placeholder="example.com · user@example.com · 1.2.3.4" autocomplete="off" spellcheck="false" autocapitalize="off"><button class="btn pri" id="rc-go">RUN</button></div>
    <p class="tiny muted mt">Runs DNS, mail-spoofing posture, certificate-log subdomains, WHOIS dates and network info — straight from your device, no keys.</p>
+   <div class="row mt"><button class="btn sm" id="rc-dork">▸ Dork builder</button></div>
   </div>
   <div id="rc-out"></div>
   <div class="h2">Breach exposure</div>
@@ -104,6 +105,7 @@ function vRecon(host){const c=cur();host.innerHTML=`<div class="h1">Infrastructu
     function takeoverUI(out,subs){const ex=$('#rc-extra',out);if(!subs.length){ex.innerHTML='<div class="card mt tiny muted">Run subdomains first.</div>';return}ex.innerHTML='<div class="card mt"><span class="spin"></span> <span id="tkm">scanning CNAMEs…</span></div>';
       takeoverScan(subs.slice(0,80),(i,t)=>{const m=$('#tkm',out);if(m)m.textContent=`checking ${i}/${t}`}).then(res=>{ex.innerHTML=`<div class="card mt"><b>Takeover scan</b> — ${res.length?res.length+' service CNAME(s) found':'no claimable services found'}${res.map(r=>`<div class="mit mt"><b class="${r.resolves?'amb':'red'}">${r.resolves?'▲':'●'}</b><span>${esc(r.sub)} → ${esc(r.service)}<br><span class="tiny ${r.resolves?'muted':'red'}">${esc(r.risk)}</span></span></div>`).join('')}</div>`})};
   $('#rc-go',host).onclick=run;$('#rc-in',host).addEventListener('keydown',e=>{if(e.key==='Enter')run()});
+  $('#rc-dork',host)&&($('#rc-dork',host).onclick=()=>{VIEW='dork';render()});
   $('#bp-go',host).onclick=async()=>{const pw=$('#bp-in',host).value;if(!pw)return;const o=$('#bp-out',host);o.innerHTML='<span class="spin"></span> checking…';try{const n=await pwnedPassword(pw);o.innerHTML=n?`<span class="red">⚠ Seen ${n.toLocaleString()} times in breaches — do not use this password.</span>`:'<span style="color:#7CFC9A">✓ Not found in known breach corpora.</span>'}catch(e){o.innerHTML='<span class="amb">'+esc(errMsg(e))+'</span>'}}}
 function reconCard(dom,d){const sc=['#7CFC9A','#9cff57','#ffd23f','#ffb020','#ffb020','#ff2233'][d.postureScore];
   return`<div class="card hot"><div class="row between"><div class="h2" style="margin:0">DOMAIN · ${esc(dom)}</div><span class="tag" style="border-color:${sc};color:${sc}">${d.postureLabel}</span></div>
@@ -249,59 +251,41 @@ function vTimeline(host){const c=cur();const ev=[...c.events].sort((a,b)=>String
   $('#tl-add',host).onclick=async()=>{const r=await modal({title:'Add event',body:`<label class="lb">Date</label><input class="in" name="d" type="date"><label class="lb">Title</label><input class="in" name="t"><label class="lb">Detail</label><input class="in" name="x">`,buttons:[{t:'Cancel',v:false},{t:'Add',v:true,cls:'pri'}]});if(r.v&&r.data.d&&r.data.t){addEvent(r.data.d,r.data.t,r.data.x,'manual');render()}}}
 
 /* ---------- More / report / settings ---------- */
-function vMore(host){const c=cur();host.innerHTML=`<div class="h1">Case & Tools</div>
-  <div class="card"><div class="row between"><div><b class="wht">${esc(c.name)}</b><div class="tiny muted">created ${esc(fmtD(c.created))}</div></div><button class="btn xs" id="m-rename">RENAME</button></div></div>
-  <div class="tools">
-    <div class="tool" id="m-threat"><i>◎</i><b>Threat Map</b><span>Exposure & posture + fixes</span></div>
-    <div class="tool" id="m-pattern"><i>⊞</i><b>Pattern Map</b><span>Shared infra · clusters</span></div>
-    <div class="tool" id="m-report"><i>▦</i><b>Report (PDF)</b><span>Full dossier → print to PDF</span></div>
-    <div class="tool" id="m-email"><i>✉</i><b>Email Headers</b><span>Hops · origin IP · spoof flags</span></div>
-    <div class="tool" id="m-extract"><i>⛃</i><b>IOC Extractor</b><span>Pull indicators from text</span></div>
-    <div class="tool" id="m-hash"><i>#</i><b>Hash Toolkit</b><span>MD5 · SHA1 · SHA256</span></div>
-    <div class="tool" id="m-decode"><i>⟷</i><b>Decoder Bench</b><span>Base64 · hex · JWT · time</span></div>
-    <div class="tool" id="m-phone"><i>☏</i><b>Phone Analyzer</b><span>Country · carrier · format</span></div>
-    <div class="tool" id="m-strip"><i>⌫</i><b>Metadata Stripper</b><span>Clean your own photos</span></div>
-    <div class="tool" id="m-pass"><i>⚿</i><b>Passphrase Gen</b><span>Strong keys · strength meter</span></div>
-    <div class="tool" id="m-search"><i>⌕</i><b>Search All Cases</b><span>Find any entity fast</span></div>
-    <div class="tool" id="m-wallet"><i>⬡</i><b>Wallet Check</b><span>Validate BTC · ETH · more</span></div>
-    <div class="tool" id="m-macip"><i>⚇</i><b>MAC / IP Finder</b><span>Vendor · your IP · resolve</span></div>
-    <div class="tool" id="m-chrono"><i>☀</i><b>Chronolocation</b><span>Sun angle from time + place</span></div>
-    <div class="tool" id="m-qr"><i>▦</i><b>QR Generator</b><span>Link · WiFi · contact · more</span></div>
-    <div class="tool" id="m-foot"><i>⦿</i><b>My Footprint</b><span>Find & remove your exposure</span></div>
-    <div class="tool" id="m-social"><i>◍</i><b>Social Self-Check</b><span>Your handle · posting pattern</span></div>
-    <div class="tool" id="m-res"><i>⛨</i><b>Toolkit</b><span>Vetted OSINT & privacy links</span></div>
-    <div class="tool" id="m-iocexp"><i>⇪</i><b>Export IOCs</b><span>CSV · MISP · STIX</span></div>
-    <div class="tool" id="m-export"><i>⤓</i><b>Backup / Vault</b><span>Encrypted export</span></div>
-    <div class="tool" id="m-cases"><i>▤</i><b>Switch case</b><span>${S.cases.length} case(s)</span></div>
-    <div class="tool" id="m-set"><i>⚙</i><b>Settings</b><span>Lock · wipe · engine</span></div>
-  </div>
-  <div id="m-panel"></div>
-  <p class="tiny muted mt" style="line-height:1.5">Dark Raptor runs entirely on your device. Transforms query only open, keyless public sources (DNS-over-HTTPS, certificate logs, RDAP, archive.org, k-anonymity breach ranges). Use it only on assets and people you are authorised to assess.</p>`;
-  const P=$('#m-panel',host);
-  $('#m-rename',host).onclick=async()=>{const n=await ask('Rename case','Name',c.name);if(n){c.name=n;save();render()}};
-  $('#m-report',host).onclick=()=>buildReport(c);
-  $('#m-phone',host).onclick=()=>phonePanel(P);
-  $('#m-extract',host).onclick=()=>extractPanel(P);
-  $('#m-export',host).onclick=()=>exportPanel(P);
-  $('#m-cases',host).onclick=()=>casesPanel(P);
-  $('#m-set',host).onclick=()=>settingsPanel(P);
-  $('#m-email',host).onclick=()=>emailPanel(P);
-  $('#m-hash',host).onclick=()=>hashPanel(P);
-  $('#m-decode',host).onclick=()=>decodePanel(P);
-  $('#m-strip',host).onclick=()=>stripPanel(P);
-  $('#m-pass',host).onclick=()=>passPanel(P);
-  $('#m-search',host).onclick=()=>searchPanel(P);
-  $('#m-iocexp',host).onclick=()=>iocExportPanel(P);
-  $('#m-threat',host).onclick=()=>vThreatMap(P);
-  $('#m-pattern',host).onclick=()=>vPatternMap(P);
-  $('#m-wallet',host).onclick=()=>walletPanel(P);
-  $('#m-macip',host).onclick=()=>macipPanel(P);
-  $('#m-chrono',host).onclick=()=>chronoPanel(P);
-  $('#m-qr',host).onclick=()=>qrPanel(P);
-  $('#m-foot',host).onclick=()=>footprintPanel(P);
-  $('#m-social',host).onclick=()=>socialPanel(P);
-  $('#m-res',host).onclick=()=>resourcesPanel(P);
-  P.scrollIntoView&&setTimeout(()=>{},0);}
+function hubGrid(host,title,sub,tiles){host.innerHTML=`<div class="h1">${esc(title)}</div>${sub?`<p class="tiny muted" style="margin:-4px 0 10px">${esc(sub)}</p>`:''}
+  <div class="tools">${tiles.map(t=>`<div class="tool" data-fn="${t[0]}"><i>${t[1]}</i><b>${esc(t[2])}</b><span>${esc(t[3])}</span></div>`).join('')}</div>
+  <div id="m-panel"></div>`;
+  const P=$('#m-panel',host);$('.tools',host).addEventListener('click',ev=>{const t=ev.target.closest('[data-fn]');if(t&&HUBFN[t.dataset.fn])HUBFN[t.dataset.fn](P)});return P}
+const HUBFN={};
+function vTools(host){HUBFN.phone=phonePanel;HUBFN.extract=extractPanel;HUBFN.hash=hashPanel;HUBFN.decode=decodePanel;HUBFN.strip=stripPanel;HUBFN.pass=passPanel;HUBFN.search=searchPanel;HUBFN.iocexp=iocExportPanel;HUBFN.wallet=walletPanel;HUBFN.macip=macipPanel;HUBFN.chrono=chronoPanel;HUBFN.qr=qrPanel;HUBFN.email=emailPanel;HUBFN.timeline=P=>{VIEW='timeline';render()};HUBFN.report=P=>buildReport(cur());
+  hubGrid(host,'Tools','On-device utilities — nothing leaves your phone unless a lookup needs it.',[
+    ['qr','▦','QR Generator','Link · WiFi · contact · more'],
+    ['email','✉','Email Headers','Hops · origin IP · spoof flags'],
+    ['hash','#','Hash Toolkit','MD5 · SHA1 · SHA256 · identify'],
+    ['decode','⟷','Decoder Bench','Base64 · hex · JWT · time'],
+    ['extract','⛃','IOC Extractor','Pull indicators from text'],
+    ['iocexp','⇪','Export IOCs','CSV · MISP · STIX'],
+    ['phone','☏','Phone Analyzer','Country · carrier · format'],
+    ['macip','⚇','MAC / IP Finder','Vendor · your IP · resolve'],
+    ['wallet','⬡','Wallet Check','Validate BTC · ETH · more'],
+    ['chrono','☀','Chronolocation','Sun angle from time + place'],
+    ['strip','⌫','Metadata Stripper','Clean your own photos'],
+    ['pass','⚿','Passphrase Gen','Strong keys · strength meter'],
+    ['search','⌕','Search Cases','Find any entity fast'],
+    ['timeline','◷','Timeline','Dated findings in order'],
+    ['report','▦','Report (PDF)','Full dossier → print']])}
+function vShield(host){HUBFN.foot=footprintPanel;HUBFN.social=socialPanel;HUBFN.threat=vThreatMap;HUBFN.pattern=vPatternMap;HUBFN.breach=P=>{VIEW='recon';render()};
+  hubGrid(host,'Shield','Audit and defend your own exposure.',[
+    ['foot','⦿','My Footprint','Find & remove your exposure'],
+    ['social','◍','Social Self-Check','Your handle · posting pattern'],
+    ['threat','◎','Threat Map','Exposure & posture + fixes'],
+    ['pattern','⊞','Pattern Map','Shared infra · clusters'],
+    ['breach','⚑','Breach Check','Email & password exposure']])}
+function vToolkit(host){host.innerHTML=`<div class="h1">Toolkit</div><div id="m-panel"></div>`;resourcesPanel($('#m-panel',host))}
+function caseMenu(){const c=cur();modal({title:'Case & settings',body:`<p class="small">Active: <b class="wht">${esc(c?c.name:'none')}</b></p>
+   <div class="chips mt"><span class="chip on" data-cm="rename">Rename</span><span class="chip on" data-cm="cases">Switch / new case</span><span class="chip on" data-cm="backup">Backup / restore</span><span class="chip on" data-cm="settings">Settings</span></div>`,
+   buttons:[{t:'Close',v:null}],onOpen:(bk,close)=>{bk.addEventListener('click',ev=>{const ch=ev.target.closest('[data-cm]');if(!ch)return;const a=ch.dataset.cm;close(null);
+     if(a==='rename')ask('Rename case','Name',c.name).then(n=>{if(n){c.name=n;save();render()}});
+     else{VIEW='tools';render();const P=$('#m-panel');if(P){({cases:casesPanel,backup:exportPanel,settings:settingsPanel})[a](P)}}})}})}
 function scrollP(P){setTimeout(()=>{P.scrollIntoView({behavior:'smooth',block:'start'})},60)}
 function emailPanel(P){P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">Email Header Analyzer</div><textarea class="in" id="em-in" placeholder="Paste the full raw email headers (or the whole .eml). In most apps: Show original / View source."></textarea><div class="row mt"><button class="btn pri" id="em-go">ANALYZE</button></div><div id="em-out" class="mt"></div></div>`;scrollP(P);
   $('#em-go',P).onclick=()=>{const r=enrichEmail($('#em-in',P).value);const o=$('#em-out',P);
@@ -392,20 +376,58 @@ const TOOLKIT=[
     ['Google Security Checkup','Devices, sessions and 2FA on your account','https://myaccount.google.com/security-checkup']]],
   ['Set traps','Catch intruders',[
     ['Canary Tokens','Free tripwire tokens that alert you if opened','https://canarytokens.org/']]],
+  ['Email & phishing','Check mail and headers',[
+    ['Mail-Tester','Score your own email deliverability','https://www.mail-tester.com/'],
+    ['Google Messageheader','Parse raw email headers (also built in)','https://toolbox.googleapps.com/apps/messageheader/']]],
+  ['Monitoring & alerts','Watch for changes',[
+    ['Visualping','Alert when a page changes','https://visualping.io/'],
+    ['Distill','Monitor pages for changes','https://distill.io/']]],
   ['Domain & infrastructure','For assets you own or are authorised to test',[
     ['crt.sh','Certificate transparency / subdomains','https://crt.sh/'],
     ['DNSDumpster','DNS + subdomain map','https://dnsdumpster.com/'],
     ['ViewDNS','DNS, WHOIS, reverse IP tools','https://viewdns.info/'],
     ['SecurityTrails','DNS history & infrastructure','https://securitytrails.com/'],
+    ['Robtex','DNS & network relationships','https://www.robtex.com/'],
+    ['HackerTarget','Hosted recon tools (free quota)','https://hackertarget.com/'],
     ['BuiltWith','Tech stack of a site','https://builtwith.com/'],
     ['MXToolbox','Mail, SPF, DMARC, blacklist checks','https://mxtoolbox.com/'],
+    ['SSL Labs','Deep TLS/SSL test of a site','https://www.ssllabs.com/ssltest/'],
+    ['SecurityHeaders','Grade a site’s security headers','https://securityheaders.com/'],
+    ['Hardenize','Full web security posture','https://www.hardenize.com/'],
     ['Shodan','Internet-exposed devices & services','https://www.shodan.io/'],
-    ['Censys','Hosts, certs and exposure search','https://search.censys.io/']]],
-  ['Threat & reputation','Check if something is malicious',[
+    ['Censys','Hosts, certs and exposure search','https://search.censys.io/'],
+    ['GreyNoise','Is this IP just internet scan noise','https://viz.greynoise.io/'],
+    ['ZoomEye','Cyberspace asset search','https://www.zoomeye.org/'],
+    ['ONYPHE','Internet data & exposure search','https://www.onyphe.io/']]],
+  ['Code & source search','Find exposed code and tech',[
+    ['grep.app','Search code across public repos','https://grep.app/'],
+    ['PublicWWW','Search the web’s HTML/JS source','https://publicwww.com/'],
+    ['Wappalyzer','Tech stack lookup','https://www.wappalyzer.com/lookup/']]],
+  ['Threat & malware','Check if something is malicious',[
     ['VirusTotal','Scan a file, URL, domain or IP','https://www.virustotal.com/'],
     ['URLScan','Safely inspect what a URL loads','https://urlscan.io/'],
     ['AbuseIPDB','Is an IP a known abuser','https://www.abuseipdb.com/'],
-    ['Cisco Talos','Domain / IP reputation','https://talosintelligence.com/reputation_center']]],
+    ['Cisco Talos','Domain / IP reputation','https://talosintelligence.com/reputation_center'],
+    ['ANY.RUN','Interactive malware sandbox','https://any.run/'],
+    ['Hybrid Analysis','Automated file sandbox','https://www.hybrid-analysis.com/'],
+    ['MalwareBazaar','Malware sample database','https://bazaar.abuse.ch/'],
+    ['URLhaus','Malicious URL feed','https://urlhaus.abuse.ch/'],
+    ['ThreatFox','IOC feed','https://threatfox.abuse.ch/'],
+    ['AlienVault OTX','Open threat intel','https://otx.alienvault.com/'],
+    ['Pulsedive','Threat intel search','https://pulsedive.com/']]],
+  ['Business & records','Companies and sanctions',[
+    ['OpenCorporates','Company registries worldwide','https://opencorporates.com/'],
+    ['SEC EDGAR','US company filings','https://www.sec.gov/edgar/search/'],
+    ['UK Companies House','UK company data','https://find-and-update.company-information.service.gov.uk/'],
+    ['OpenSanctions','Sanctions & watchlist checks','https://www.opensanctions.org/'],
+    ['OFAC SDN','US sanctions list search','https://sanctionssearch.ofac.treas.gov/']]],
+  ['Blockchain explorers','Public ledgers (pairs with Wallet Check)',[
+    ['Etherscan','Ethereum / EVM','https://etherscan.io/'],
+    ['Blockchair','Multi-chain explorer','https://blockchair.com/'],
+    ['mempool.space','Bitcoin explorer','https://mempool.space/'],
+    ['Tronscan','TRON','https://tronscan.org/'],
+    ['Solscan','Solana','https://solscan.io/'],
+    ['Blockstream','Bitcoin / Liquid','https://blockstream.info/']]],
   ['Media verification','Confirm a photo or video',[
     ['FotoForensics','ELA and metadata on an image','https://fotoforensics.com/'],
     ['Forensically','Clone, noise and level analysis','https://29a.ch/photo-forensics/'],
@@ -420,11 +442,16 @@ const TOOLKIT=[
     ['Bing Maps','Maps with birds-eye imagery','https://www.bing.com/maps'],
     ['Yandex Maps','Maps & panoramas','https://yandex.com/maps'],
     ['OpenStreetMap','Open map data','https://www.openstreetmap.org/'],
+    ['Nominatim','Search/geocode OSM places','https://nominatim.openstreetmap.org/'],
     ['Sentinel EO Browser','Free recent satellite imagery','https://apps.sentinel-hub.com/eo-browser/'],
+    ['Copernicus Browser','EU open satellite data','https://browser.dataspace.copernicus.eu/'],
+    ['USGS EarthExplorer','Free satellite/aerial archive','https://earthexplorer.usgs.gov/'],
     ['NASA Worldview','Daily global satellite layers','https://worldview.earthdata.nasa.gov/'],
     ['Zoom Earth','Live satellite & weather','https://zoom.earth/'],
     ['Mapillary','Crowd street-level photos','https://www.mapillary.com/app/'],
     ['KartaView','Street-level imagery','https://kartaview.org/'],
+    ['ShadeMap','Simulate shadows by time (geolocation)','https://shademap.app/'],
+    ['PeakVisor','Identify mountains on the horizon','https://peakvisor.com/'],
     ['Overpass Turbo','Query OSM features','https://overpass-turbo.eu/'],
     ['Wikimapia','Crowd place labels','https://wikimapia.org/'],
     ['what3words','3-word location codes','https://what3words.com/']]],

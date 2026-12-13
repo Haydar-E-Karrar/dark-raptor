@@ -79,13 +79,13 @@ function shell(){document.getElementById('app').innerHTML=`
   <div id="nav">
     <button data-v="graph" class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="5" cy="6" r="2.5"/><circle cx="19" cy="7" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M7 7l3 9M17 8l-4 8"/></svg>GRAPH</button>
     <button data-v="recon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4-4"/></svg>RECON</button>
-    <button data-v="forensic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="11" r="2.5"/><path d="M3 17l5-4 4 3 3-2 6 4"/></svg>FORENSIC</button>
-    <button data-v="dork"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h16M4 18h10"/><circle cx="19" cy="18" r="2"/></svg>DORK</button>
-    <button data-v="timeline"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 7v5l3 2"/><circle cx="12" cy="12" r="8"/></svg>TIME</button>
-    <button data-v="more"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="6" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18" cy="12" r="1.6"/></svg>MORE</button>
+    <button data-v="forensic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="11" r="2.5"/><path d="M3 17l5-4 4 3 3-2 6 4"/></svg>FORENSICS</button>
+    <button data-v="tools"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 7a3 3 0 0 1-4 4L5 16l3 3 5-5a3 3 0 0 1 4-4l2-2-3-3z"/></svg>TOOLS</button>
+    <button data-v="shield"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l8 3v5c0 5-3.5 8-8 10-4.5-2-8-5-8-10V6z"/></svg>SHIELD</button>
+    <button data-v="toolkit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>TOOLKIT</button>
   </div>`;
   $('#nav').addEventListener('click',e=>{const b=e.target.closest('button[data-v]');if(b)nav(b.dataset.v)});
-  $('#casebtn').onclick=()=>nav('more');
+  $('#casebtn').onclick=()=>caseMenu();
   $('#locknow').onclick=async()=>{await flush();RX.lock()};
   /* auto-lock */
   let bgAt=0;document.addEventListener('visibilitychange',()=>{const mins=S.settings.autolock;if(document.hidden){bgAt=Date.now();flush()}else if(bgAt&&mins>=0){if(Date.now()-bgAt>=mins*60000){RX.lock()}bgAt=0}});
