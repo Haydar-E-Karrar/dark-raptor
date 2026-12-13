@@ -54,10 +54,33 @@ function buildReport(c){const S2=S;const by={};c.entities.forEach(e=>by[e.type]=
 
   let pr=$('#print');if(!pr){pr=document.createElement('div');pr.id='print';document.body.appendChild(pr)}pr.innerHTML=`<div class="rp">${html}</div>`;
   const back=document.createElement('div');back.className='rp-wrap';back.innerHTML=`<div class="rp">${html}</div>`;
-  const bar=document.createElement('div');bar.className='rp-bar';bar.innerHTML=`<button class="btn grow" id="rp-close">CLOSE</button><button class="btn pri grow" id="rp-print">SAVE AS PDF / PRINT</button>`;
+  const bar=document.createElement('div');bar.className='rp-bar';bar.innerHTML=`<button class="btn" id="rp-close">CLOSE</button><button class="btn" id="rp-manual">MANUAL</button><button class="btn pri grow" id="rp-print">SAVE AS PDF / PRINT</button>`;
   document.body.appendChild(back);document.body.appendChild(bar);document.body.style.overflow='hidden';
   const close=()=>{back.remove();bar.remove();document.body.style.overflow=''};
-  $('#rp-close',bar).onclick=close;$('#rp-print',bar).onclick=()=>{window.print()}}
+  $('#rp-close',bar).onclick=close;$('#rp-print',bar).onclick=()=>{window.print()};$('#rp-manual',bar).onclick=()=>{close();openManual()}}
+
+/* ================= in-app user manual ================= */
+const MANUAL=[
+ ['What Dark Raptor is','<p>A private OSINT and personal-security app that runs entirely on your device, behind a password, with no server and no account. Your work stays encrypted on your phone.</p><p>It investigates infrastructure and files you are allowed to assess, audits and cleans up your own exposure, and keeps findings in encrypted cases with a one-tap PDF report. It does not profile other people.</p>'],
+ ['Install & update','<p>It installs to your home screen. On Android/Pixel: open in Chrome, menu, Add to Home screen. On iPhone: Safari, Share, Add to Home Screen. On desktop: the install icon in the address bar.</p><p><b>Updating:</b> never reinstall. Open the app, close it fully, open once more. The second open loads the update; your data is untouched. After the first load it works offline.</p>'],
+ ['Your vault & security','<p>On first run you set a password. It becomes an AES-256-GCM key (PBKDF2, 600k rounds) that encrypts everything on-device. Without it, your data is unreadable bytes.</p><p>The password protects your data, not entry to the app: a new device just starts an empty vault. There is no recovery, so choose a strong passphrase. Settings adds auto-lock, self-destruct after 10 wrong tries, and wipe. Keep your phone lock on too.</p>'],
+ ['The six tabs','<ul><li><b>Graph</b> — your findings as a connected map.</li><li><b>Recon</b> — domain, IP and email infrastructure.</li><li><b>Forensics</b> — photo and document analysis.</li><li><b>Tools</b> — on-device utilities.</li><li><b>Shield</b> — audit your own exposure.</li><li><b>Toolkit</b> — vetted external tools plus your own saved links.</li></ul><p>Case switching, backup and Settings sit behind the case name at the top; the lock icon locks the app.</p>'],
+ ['Graph','<p>Add entities as nodes; related ones join by lines. Tap a node to run a transform, set it as subject, tag or delete it. Transforms spider out new nodes (a domain pulls subdomains and hosts). Drag, pinch to zoom, FIT or RE-LAYOUT to tidy, PNG to export.</p>'],
+ ['Recon','<p>Enter a domain, email or IP and RUN. Domains return DNS, mail-spoofing posture (SPF/DKIM/DMARC/MTA-STS), certificate-log subdomains, WHOIS dates, DNSSEC, takeover and typosquat checks. IPs return network, ASN and location. The breach check tests a password via k-anonymity. The dork builder makes attack-surface searches. Use it only on assets you are authorised to test.</p>'],
+ ['Forensics','<p>Load a photo or document; it stays on-device. Images: EXIF/GPS with a map, AI-generation and C2PA detection, ELA, noise, LSB and clone detection, embedded-thumbnail comparison, appended-data detection, perceptual hash and reverse-image launchers. PDF/Office: author, editor, software, dates, a secret scan, hashes and strings. Read the signals together; each is a hint, not proof. Convert HEIC to JPEG first.</p>'],
+ ['Tools','<p>QR Generator, Email Headers, Hash Toolkit, Decoder Bench, IOC Extractor and Export, Phone Analyzer, MAC/IP Finder, Wallet Check, Chronolocation, Metadata Stripper, Passphrase Generator, Search, Timeline and Report. All run on your phone. For QR, download the PNG for the cleanest scan.</p>'],
+ ['Shield','<p>Your self-audit. My Footprint builds discovery searches, data-broker opt-outs with a tracker, and a lock-down checklist. My Accounts checks your handle across platforms and your email exposure. Social Self-Check reads your bio and posting pattern. Threat Map and Pattern Map summarise your gathered assets. All of it works on your own identity.</p>'],
+ ['Toolkit','<p>A directory of vetted public tools by job: exposure, privacy, infrastructure, malware, business, blockchain, verification, maps, transport, archives. Your own saved links sit at the top via Add a link, stored in the vault. People-search, facial recognition, photo-geolocation and leaked ID/SIM services are left out on purpose.</p>'],
+ ['Cases, backup & report','<p>Keep a case per job, each encrypted in the same vault. Back up the whole vault as an encrypted .drvault file and restore it anywhere. Export IOCs as CSV, MISP or STIX. The Report builds a PDF dossier; use your browser Save as PDF to keep it.</p>'],
+ ['Limits & responsible use','<p>A browser has no raw network access (no port scanning) and cannot read other sites directly (CORS), so lookups use open, keyless sources only. That is the trade for a private, serverless app. Dark Raptor is for assets you own or are authorised to assess and for auditing your own exposure. Do not point it at anyone without consent or a lawful mandate. How you use it is your responsibility.</p>']
+];
+function openManual(){const html=`<div class="rp"><div class="pg cover"><span class="cls">MANUAL</span><h1>Dark Raptor</h1><div class="sub">USER MANUAL</div></div><div class="pg">${MANUAL.map(s=>`<h2>${s[0]}</h2>${s[1]}`).join('')}<p class="small" style="margin-top:14px;color:#888">Dark Raptor · on-device OSINT & privacy · authorised and self-audit use only.</p></div></div>`;
+  let pr=$('#print');if(!pr){pr=document.createElement('div');pr.id='print';document.body.appendChild(pr)}pr.innerHTML=html;
+  const back=document.createElement('div');back.className='rp-wrap';back.innerHTML=html;
+  const bar=document.createElement('div');bar.className='rp-bar';bar.innerHTML=`<button class="btn grow" id="mn-close">CLOSE</button><button class="btn pri grow" id="mn-print">SAVE AS PDF / PRINT</button>`;
+  document.body.appendChild(back);document.body.appendChild(bar);document.body.style.overflow='hidden';
+  const close=()=>{back.remove();bar.remove();document.body.style.overflow=''};
+  $('#mn-close',bar).onclick=close;$('#mn-print',bar).onclick=()=>window.print();}
 
 /* graph snapshot for report (if graph was opened) */
 window._graphPNG=function(){const c=cur();if(!c||!c.view||!c.view.pos||!c.entities.length)return null;

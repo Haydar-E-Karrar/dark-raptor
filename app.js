@@ -1226,7 +1226,7 @@ function hubGrid(host,title,sub,tiles){host.innerHTML=`<div class="h1">${esc(tit
   <div id="m-panel"></div>`;
   const P=$('#m-panel',host);$('.tools',host).addEventListener('click',ev=>{const t=ev.target.closest('[data-fn]');if(t&&HUBFN[t.dataset.fn])HUBFN[t.dataset.fn](P)});return P}
 const HUBFN={};
-function vTools(host){HUBFN.phone=phonePanel;HUBFN.extract=extractPanel;HUBFN.hash=hashPanel;HUBFN.decode=decodePanel;HUBFN.strip=stripPanel;HUBFN.pass=passPanel;HUBFN.search=searchPanel;HUBFN.iocexp=iocExportPanel;HUBFN.wallet=walletPanel;HUBFN.macip=macipPanel;HUBFN.chrono=chronoPanel;HUBFN.qr=qrPanel;HUBFN.email=emailPanel;HUBFN.timeline=P=>{VIEW='timeline';render()};HUBFN.report=P=>buildReport(cur());
+function vTools(host){HUBFN.phone=phonePanel;HUBFN.extract=extractPanel;HUBFN.hash=hashPanel;HUBFN.decode=decodePanel;HUBFN.strip=stripPanel;HUBFN.pass=passPanel;HUBFN.search=searchPanel;HUBFN.iocexp=iocExportPanel;HUBFN.wallet=walletPanel;HUBFN.macip=macipPanel;HUBFN.chrono=chronoPanel;HUBFN.qr=qrPanel;HUBFN.email=emailPanel;HUBFN.timeline=P=>{VIEW='timeline';render()};HUBFN.report=P=>buildReport(cur());HUBFN.manual=P=>openManual();
   hubGrid(host,'Tools','On-device utilities — nothing leaves your phone unless a lookup needs it.',[
     ['qr','▦','QR Generator','Link · WiFi · contact · more'],
     ['email','✉','Email Headers','Hops · origin IP · spoof flags'],
@@ -1242,7 +1242,8 @@ function vTools(host){HUBFN.phone=phonePanel;HUBFN.extract=extractPanel;HUBFN.ha
     ['pass','⚿','Passphrase Gen','Strong keys · strength meter'],
     ['search','⌕','Search Cases','Find any entity fast'],
     ['timeline','◷','Timeline','Dated findings in order'],
-    ['report','▦','Report (PDF)','Full dossier → print']])}
+    ['report','▦','Report (PDF)','Full dossier → print'],
+    ['manual','❓','User Manual','How to use every tool']])}
 function vShield(host){HUBFN.foot=footprintPanel;HUBFN.social=socialPanel;HUBFN.accounts=accountsPanel;HUBFN.threat=vThreatMap;HUBFN.pattern=vPatternMap;HUBFN.breach=P=>{VIEW='recon';render()};
   hubGrid(host,'Shield','Audit and defend your own exposure.',[
     ['foot','⦿','My Footprint','Find & remove your exposure'],
@@ -1273,9 +1274,10 @@ function accountsPanel(P){const eng=ENGINES[S.settings.engine]||ENGINES.google;c
     $('#ac-save',o)&&($('#ac-save',o).onclick=()=>{if(h)addEntity('finding','@'+h,{source:'my-accounts',tags:['handle','self']});if(em)addEntity('email',em,{source:'my-accounts',tags:['self']});const c=cur();delete c.view._laid;toast('Saved to case')})}}
 function vToolkit(host){host.innerHTML=`<div class="h1">Toolkit</div><div id="m-panel"></div>`;resourcesPanel($('#m-panel',host))}
 function caseMenu(){const c=cur();modal({title:'Case & settings',body:`<p class="small">Active: <b class="wht">${esc(c?c.name:'none')}</b></p>
-   <div class="chips mt"><span class="chip on" data-cm="rename">Rename</span><span class="chip on" data-cm="cases">Switch / new case</span><span class="chip on" data-cm="backup">Backup / restore</span><span class="chip on" data-cm="settings">Settings</span></div>`,
+   <div class="chips mt"><span class="chip on" data-cm="rename">Rename</span><span class="chip on" data-cm="cases">Switch / new case</span><span class="chip on" data-cm="backup">Backup / restore</span><span class="chip on" data-cm="settings">Settings</span><span class="chip on" data-cm="manual">User manual</span></div>`,
    buttons:[{t:'Close',v:null}],onOpen:(bk,close)=>{bk.addEventListener('click',ev=>{const ch=ev.target.closest('[data-cm]');if(!ch)return;const a=ch.dataset.cm;close(null);
      if(a==='rename')ask('Rename case','Name',c.name).then(n=>{if(n){c.name=n;save();render()}});
+     else if(a==='manual')openManual();
      else{VIEW='tools';render();const P=$('#m-panel');if(P){({cases:casesPanel,backup:exportPanel,settings:settingsPanel})[a](P)}}})}})}
 function scrollP(P){setTimeout(()=>{P.scrollIntoView({behavior:'smooth',block:'start'})},60)}
 function emailPanel(P){P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">Email Header Analyzer</div><textarea class="in" id="em-in" placeholder="Paste the full raw email headers (or the whole .eml). In most apps: Show original / View source."></textarea><div class="row mt"><button class="btn pri" id="em-go">ANALYZE</button></div><div id="em-out" class="mt"></div></div>`;scrollP(P);
@@ -1692,10 +1694,33 @@ function buildReport(c){const S2=S;const by={};c.entities.forEach(e=>by[e.type]=
 
   let pr=$('#print');if(!pr){pr=document.createElement('div');pr.id='print';document.body.appendChild(pr)}pr.innerHTML=`<div class="rp">${html}</div>`;
   const back=document.createElement('div');back.className='rp-wrap';back.innerHTML=`<div class="rp">${html}</div>`;
-  const bar=document.createElement('div');bar.className='rp-bar';bar.innerHTML=`<button class="btn grow" id="rp-close">CLOSE</button><button class="btn pri grow" id="rp-print">SAVE AS PDF / PRINT</button>`;
+  const bar=document.createElement('div');bar.className='rp-bar';bar.innerHTML=`<button class="btn" id="rp-close">CLOSE</button><button class="btn" id="rp-manual">MANUAL</button><button class="btn pri grow" id="rp-print">SAVE AS PDF / PRINT</button>`;
   document.body.appendChild(back);document.body.appendChild(bar);document.body.style.overflow='hidden';
   const close=()=>{back.remove();bar.remove();document.body.style.overflow=''};
-  $('#rp-close',bar).onclick=close;$('#rp-print',bar).onclick=()=>{window.print()}}
+  $('#rp-close',bar).onclick=close;$('#rp-print',bar).onclick=()=>{window.print()};$('#rp-manual',bar).onclick=()=>{close();openManual()}}
+
+/* ================= in-app user manual ================= */
+const MANUAL=[
+ ['What Dark Raptor is','<p>A private OSINT and personal-security app that runs entirely on your device, behind a password, with no server and no account. Your work stays encrypted on your phone.</p><p>It investigates infrastructure and files you are allowed to assess, audits and cleans up your own exposure, and keeps findings in encrypted cases with a one-tap PDF report. It does not profile other people.</p>'],
+ ['Install & update','<p>It installs to your home screen. On Android/Pixel: open in Chrome, menu, Add to Home screen. On iPhone: Safari, Share, Add to Home Screen. On desktop: the install icon in the address bar.</p><p><b>Updating:</b> never reinstall. Open the app, close it fully, open once more. The second open loads the update; your data is untouched. After the first load it works offline.</p>'],
+ ['Your vault & security','<p>On first run you set a password. It becomes an AES-256-GCM key (PBKDF2, 600k rounds) that encrypts everything on-device. Without it, your data is unreadable bytes.</p><p>The password protects your data, not entry to the app: a new device just starts an empty vault. There is no recovery, so choose a strong passphrase. Settings adds auto-lock, self-destruct after 10 wrong tries, and wipe. Keep your phone lock on too.</p>'],
+ ['The six tabs','<ul><li><b>Graph</b> — your findings as a connected map.</li><li><b>Recon</b> — domain, IP and email infrastructure.</li><li><b>Forensics</b> — photo and document analysis.</li><li><b>Tools</b> — on-device utilities.</li><li><b>Shield</b> — audit your own exposure.</li><li><b>Toolkit</b> — vetted external tools plus your own saved links.</li></ul><p>Case switching, backup and Settings sit behind the case name at the top; the lock icon locks the app.</p>'],
+ ['Graph','<p>Add entities as nodes; related ones join by lines. Tap a node to run a transform, set it as subject, tag or delete it. Transforms spider out new nodes (a domain pulls subdomains and hosts). Drag, pinch to zoom, FIT or RE-LAYOUT to tidy, PNG to export.</p>'],
+ ['Recon','<p>Enter a domain, email or IP and RUN. Domains return DNS, mail-spoofing posture (SPF/DKIM/DMARC/MTA-STS), certificate-log subdomains, WHOIS dates, DNSSEC, takeover and typosquat checks. IPs return network, ASN and location. The breach check tests a password via k-anonymity. The dork builder makes attack-surface searches. Use it only on assets you are authorised to test.</p>'],
+ ['Forensics','<p>Load a photo or document; it stays on-device. Images: EXIF/GPS with a map, AI-generation and C2PA detection, ELA, noise, LSB and clone detection, embedded-thumbnail comparison, appended-data detection, perceptual hash and reverse-image launchers. PDF/Office: author, editor, software, dates, a secret scan, hashes and strings. Read the signals together; each is a hint, not proof. Convert HEIC to JPEG first.</p>'],
+ ['Tools','<p>QR Generator, Email Headers, Hash Toolkit, Decoder Bench, IOC Extractor and Export, Phone Analyzer, MAC/IP Finder, Wallet Check, Chronolocation, Metadata Stripper, Passphrase Generator, Search, Timeline and Report. All run on your phone. For QR, download the PNG for the cleanest scan.</p>'],
+ ['Shield','<p>Your self-audit. My Footprint builds discovery searches, data-broker opt-outs with a tracker, and a lock-down checklist. My Accounts checks your handle across platforms and your email exposure. Social Self-Check reads your bio and posting pattern. Threat Map and Pattern Map summarise your gathered assets. All of it works on your own identity.</p>'],
+ ['Toolkit','<p>A directory of vetted public tools by job: exposure, privacy, infrastructure, malware, business, blockchain, verification, maps, transport, archives. Your own saved links sit at the top via Add a link, stored in the vault. People-search, facial recognition, photo-geolocation and leaked ID/SIM services are left out on purpose.</p>'],
+ ['Cases, backup & report','<p>Keep a case per job, each encrypted in the same vault. Back up the whole vault as an encrypted .drvault file and restore it anywhere. Export IOCs as CSV, MISP or STIX. The Report builds a PDF dossier; use your browser Save as PDF to keep it.</p>'],
+ ['Limits & responsible use','<p>A browser has no raw network access (no port scanning) and cannot read other sites directly (CORS), so lookups use open, keyless sources only. That is the trade for a private, serverless app. Dark Raptor is for assets you own or are authorised to assess and for auditing your own exposure. Do not point it at anyone without consent or a lawful mandate. How you use it is your responsibility.</p>']
+];
+function openManual(){const html=`<div class="rp"><div class="pg cover"><span class="cls">MANUAL</span><h1>Dark Raptor</h1><div class="sub">USER MANUAL</div></div><div class="pg">${MANUAL.map(s=>`<h2>${s[0]}</h2>${s[1]}`).join('')}<p class="small" style="margin-top:14px;color:#888">Dark Raptor · on-device OSINT & privacy · authorised and self-audit use only.</p></div></div>`;
+  let pr=$('#print');if(!pr){pr=document.createElement('div');pr.id='print';document.body.appendChild(pr)}pr.innerHTML=html;
+  const back=document.createElement('div');back.className='rp-wrap';back.innerHTML=html;
+  const bar=document.createElement('div');bar.className='rp-bar';bar.innerHTML=`<button class="btn grow" id="mn-close">CLOSE</button><button class="btn pri grow" id="mn-print">SAVE AS PDF / PRINT</button>`;
+  document.body.appendChild(back);document.body.appendChild(bar);document.body.style.overflow='hidden';
+  const close=()=>{back.remove();bar.remove();document.body.style.overflow=''};
+  $('#mn-close',bar).onclick=close;$('#mn-print',bar).onclick=()=>window.print();}
 
 /* graph snapshot for report (if graph was opened) */
 window._graphPNG=function(){const c=cur();if(!c||!c.view||!c.view.pos||!c.entities.length)return null;

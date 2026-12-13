@@ -256,7 +256,7 @@ function hubGrid(host,title,sub,tiles){host.innerHTML=`<div class="h1">${esc(tit
   <div id="m-panel"></div>`;
   const P=$('#m-panel',host);$('.tools',host).addEventListener('click',ev=>{const t=ev.target.closest('[data-fn]');if(t&&HUBFN[t.dataset.fn])HUBFN[t.dataset.fn](P)});return P}
 const HUBFN={};
-function vTools(host){HUBFN.phone=phonePanel;HUBFN.extract=extractPanel;HUBFN.hash=hashPanel;HUBFN.decode=decodePanel;HUBFN.strip=stripPanel;HUBFN.pass=passPanel;HUBFN.search=searchPanel;HUBFN.iocexp=iocExportPanel;HUBFN.wallet=walletPanel;HUBFN.macip=macipPanel;HUBFN.chrono=chronoPanel;HUBFN.qr=qrPanel;HUBFN.email=emailPanel;HUBFN.timeline=P=>{VIEW='timeline';render()};HUBFN.report=P=>buildReport(cur());
+function vTools(host){HUBFN.phone=phonePanel;HUBFN.extract=extractPanel;HUBFN.hash=hashPanel;HUBFN.decode=decodePanel;HUBFN.strip=stripPanel;HUBFN.pass=passPanel;HUBFN.search=searchPanel;HUBFN.iocexp=iocExportPanel;HUBFN.wallet=walletPanel;HUBFN.macip=macipPanel;HUBFN.chrono=chronoPanel;HUBFN.qr=qrPanel;HUBFN.email=emailPanel;HUBFN.timeline=P=>{VIEW='timeline';render()};HUBFN.report=P=>buildReport(cur());HUBFN.manual=P=>openManual();
   hubGrid(host,'Tools','On-device utilities — nothing leaves your phone unless a lookup needs it.',[
     ['qr','▦','QR Generator','Link · WiFi · contact · more'],
     ['email','✉','Email Headers','Hops · origin IP · spoof flags'],
@@ -272,7 +272,8 @@ function vTools(host){HUBFN.phone=phonePanel;HUBFN.extract=extractPanel;HUBFN.ha
     ['pass','⚿','Passphrase Gen','Strong keys · strength meter'],
     ['search','⌕','Search Cases','Find any entity fast'],
     ['timeline','◷','Timeline','Dated findings in order'],
-    ['report','▦','Report (PDF)','Full dossier → print']])}
+    ['report','▦','Report (PDF)','Full dossier → print'],
+    ['manual','❓','User Manual','How to use every tool']])}
 function vShield(host){HUBFN.foot=footprintPanel;HUBFN.social=socialPanel;HUBFN.accounts=accountsPanel;HUBFN.threat=vThreatMap;HUBFN.pattern=vPatternMap;HUBFN.breach=P=>{VIEW='recon';render()};
   hubGrid(host,'Shield','Audit and defend your own exposure.',[
     ['foot','⦿','My Footprint','Find & remove your exposure'],
@@ -303,9 +304,10 @@ function accountsPanel(P){const eng=ENGINES[S.settings.engine]||ENGINES.google;c
     $('#ac-save',o)&&($('#ac-save',o).onclick=()=>{if(h)addEntity('finding','@'+h,{source:'my-accounts',tags:['handle','self']});if(em)addEntity('email',em,{source:'my-accounts',tags:['self']});const c=cur();delete c.view._laid;toast('Saved to case')})}}
 function vToolkit(host){host.innerHTML=`<div class="h1">Toolkit</div><div id="m-panel"></div>`;resourcesPanel($('#m-panel',host))}
 function caseMenu(){const c=cur();modal({title:'Case & settings',body:`<p class="small">Active: <b class="wht">${esc(c?c.name:'none')}</b></p>
-   <div class="chips mt"><span class="chip on" data-cm="rename">Rename</span><span class="chip on" data-cm="cases">Switch / new case</span><span class="chip on" data-cm="backup">Backup / restore</span><span class="chip on" data-cm="settings">Settings</span></div>`,
+   <div class="chips mt"><span class="chip on" data-cm="rename">Rename</span><span class="chip on" data-cm="cases">Switch / new case</span><span class="chip on" data-cm="backup">Backup / restore</span><span class="chip on" data-cm="settings">Settings</span><span class="chip on" data-cm="manual">User manual</span></div>`,
    buttons:[{t:'Close',v:null}],onOpen:(bk,close)=>{bk.addEventListener('click',ev=>{const ch=ev.target.closest('[data-cm]');if(!ch)return;const a=ch.dataset.cm;close(null);
      if(a==='rename')ask('Rename case','Name',c.name).then(n=>{if(n){c.name=n;save();render()}});
+     else if(a==='manual')openManual();
      else{VIEW='tools';render();const P=$('#m-panel');if(P){({cases:casesPanel,backup:exportPanel,settings:settingsPanel})[a](P)}}})}})}
 function scrollP(P){setTimeout(()=>{P.scrollIntoView({behavior:'smooth',block:'start'})},60)}
 function emailPanel(P){P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">Email Header Analyzer</div><textarea class="in" id="em-in" placeholder="Paste the full raw email headers (or the whole .eml). In most apps: Show original / View source."></textarea><div class="row mt"><button class="btn pri" id="em-go">ANALYZE</button></div><div id="em-out" class="mt"></div></div>`;scrollP(P);
