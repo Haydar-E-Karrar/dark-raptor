@@ -501,12 +501,19 @@ const TOOLKIT=[
     ['Pentester','Security testing resources','https://pentester.com/'],
     ['Bellingcat Toolkit','The full investigator toolkit','https://bellingcat.gitbook.io/toolkit'],
     ['IntelTechniques','Michael Bazzell tools & books','https://inteltechniques.com/tools/']]]];
-function resourcesPanel(P){P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">Toolkit</div>
+function resourcesPanel(P){const cl=S.customLinks;
+  P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">Toolkit</div>
    <p class="small muted">Vetted, publicly available tools for auditing <b>your own</b> exposure, infrastructure you're authorised to test, and files or media. Each opens in your browser.</p>
-   ${TOOLKIT.map(cat=>`<details class="mt" open><summary>${esc(cat[0])} <span class="tiny muted">— ${esc(cat[1])}</span></summary>
+   <details class="mt" open><summary>⭐ My links <span class="tiny muted">— tools you saved</span></summary>
+     ${cl.length?cl.map((l,i)=>`<div class="mit" style="align-items:flex-start"><b class="red" style="width:auto">▸</b><div class="grow"><div class="wht small">${esc(l.name)}</div>${l.note?`<div class="tiny muted">${esc(l.note)}</div>`:''}<div class="tiny mono-break" style="color:#5e4b4b">${esc(l.url)}</div></div><button class="btn xs" data-open="${esc(l.url)}">OPEN</button><button class="btn xs bad" data-del="${i}">✕</button></div>`).join(''):'<p class="tiny muted">Nothing saved yet. Found a useful site? Add it below and it stays here.</p>'}
+     <div class="mt"><button class="btn sm pri" id="cl-add">+ ADD A LINK</button></div></details>
+   ${TOOLKIT.map(cat=>`<details class="mt"><summary>${esc(cat[0])} <span class="tiny muted">— ${esc(cat[1])}</span></summary>
      ${cat[2].map(t=>`<div class="mit" style="align-items:flex-start"><b class="red" style="width:auto">▸</b><div class="grow"><div class="wht small">${esc(t[0])}</div><div class="tiny muted">${esc(t[1])}</div></div><button class="btn xs" data-open="${esc(t[2])}">OPEN</button></div>`).join('')}</details>`).join('')}
    <p class="tiny muted mt">Built into the app already: metadata/EXIF forensics, reverse-image launchers, domain dorking, breach-password check, phone and IP lookup. Left out on purpose: people-search, facial recognition, photo-geolocation of people and the leaked CNIC/SIM services — those target others or use stolen data.</p></div>`;scrollP(P);
-  P.addEventListener('click',ev=>{const o=ev.target.closest('[data-open]');if(o){ev.preventDefault();openURL(o.dataset.open)}});}
+  P.onclick=async ev=>{const o=ev.target.closest('[data-open]');if(o){ev.preventDefault();openURL(o.dataset.open);return}
+    const d=ev.target.closest('[data-del]');if(d){if(await confirmBox('Remove link','Delete "'+esc(S.customLinks[+d.dataset.del].name)+'" from your links?',true)){S.customLinks.splice(+d.dataset.del,1);await flush();resourcesPanel(P)}return}
+    if(ev.target.closest('#cl-add')){const r=await modal({title:'Add a link',body:`<label class="lb">Name</label><input class="in" name="name" placeholder="e.g. My favourite breach checker" autocomplete="off"><label class="lb">URL</label><input class="in" name="url" placeholder="example.com" autocomplete="off" spellcheck="false"><label class="lb">Note (optional)</label><input class="in" name="note" placeholder="what it's good for" autocomplete="off">`,buttons:[{t:'Cancel',v:false},{t:'Save',v:true,cls:'pri'}]});
+      if(r.v&&r.data.url.trim()){let u=r.data.url.trim();if(!/^https?:\/\//i.test(u))u='https://'+u;S.customLinks.push({name:r.data.name.trim()||u,url:u,note:r.data.note.trim()});await flush();toast('Saved to My links');resourcesPanel(P)}}};}
 function socialPanel(P){const c=cur();
   P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">Social Self-Check</div>
    <p class="small muted">See what <b>your own</b> profile exposes, so you can lock it down. Paste what you have — the app can't read Instagram directly (login + CORS), so it works from what you give it or your IG data export.</p>

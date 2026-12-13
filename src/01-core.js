@@ -6,7 +6,7 @@ const RX=window.RX;
 let S=(window.RAPTOR_BOOT||{}).state; delete window.RAPTOR_BOOT;
 if(!S||!RX){document.body.innerHTML='<p style="padding:30px;color:#f2e6e6;font-family:monospace">Boot error. Reload the app.</p>';return}
 S.settings=Object.assign({autolock:30,idle:10,sd:false,defaultCC:'92',engine:'google',analyst:''},S.settings||{});
-S.cases=S.cases||[];S.active=S.active||null;
+S.cases=S.cases||[];S.active=S.active||null;S.customLinks=S.customLinks||[];
 for(const c of S.cases){c.entities=c.entities||[];c.links=c.links||[];c.events=c.events||[];c.log=c.log||[];c.view=c.view||{}}
 
 const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>[...r.querySelectorAll(s)];
