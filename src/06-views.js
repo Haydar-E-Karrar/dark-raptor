@@ -273,13 +273,34 @@ function vTools(host){HUBFN.phone=phonePanel;HUBFN.extract=extractPanel;HUBFN.ha
     ['search','⌕','Search Cases','Find any entity fast'],
     ['timeline','◷','Timeline','Dated findings in order'],
     ['report','▦','Report (PDF)','Full dossier → print']])}
-function vShield(host){HUBFN.foot=footprintPanel;HUBFN.social=socialPanel;HUBFN.threat=vThreatMap;HUBFN.pattern=vPatternMap;HUBFN.breach=P=>{VIEW='recon';render()};
+function vShield(host){HUBFN.foot=footprintPanel;HUBFN.social=socialPanel;HUBFN.accounts=accountsPanel;HUBFN.threat=vThreatMap;HUBFN.pattern=vPatternMap;HUBFN.breach=P=>{VIEW='recon';render()};
   hubGrid(host,'Shield','Audit and defend your own exposure.',[
     ['foot','⦿','My Footprint','Find & remove your exposure'],
-    ['social','◍','Social Self-Check','Your handle · posting pattern'],
+    ['accounts','◍','My Accounts','Where your handle/email appears'],
+    ['social','▣','Social Self-Check','Your bio · posting pattern'],
     ['threat','◎','Threat Map','Exposure & posture + fixes'],
     ['pattern','⊞','Pattern Map','Shared infra · clusters'],
     ['breach','⚑','Breach Check','Email & password exposure']])}
+const ACCT_PLATFORMS=[['Instagram','https://www.instagram.com/{h}/'],['X','https://x.com/{h}'],['Facebook','https://www.facebook.com/{h}'],['TikTok','https://www.tiktok.com/@{h}'],['Threads','https://www.threads.net/@{h}'],['Snapchat','https://www.snapchat.com/add/{h}'],['YouTube','https://www.youtube.com/@{h}'],['LinkedIn','https://www.linkedin.com/in/{h}'],['Reddit','https://www.reddit.com/user/{h}'],['Pinterest','https://www.pinterest.com/{h}/'],['Tumblr','https://{h}.tumblr.com'],['Telegram','https://t.me/{h}'],['Twitch','https://www.twitch.tv/{h}'],['Medium','https://medium.com/@{h}'],['Substack','https://{h}.substack.com'],['GitHub','https://github.com/{h}'],['GitLab','https://gitlab.com/{h}'],['Steam','https://steamcommunity.com/id/{h}'],['Spotify','https://open.spotify.com/user/{h}'],['SoundCloud','https://soundcloud.com/{h}'],['Flickr','https://www.flickr.com/people/{h}'],['Mastodon','https://mastodon.social/@{h}'],['Bluesky','https://bsky.app/profile/{h}'],['Pastebin','https://pastebin.com/u/{h}'],['Gravatar','https://gravatar.com/{h}'],['Keybase','https://keybase.io/{h}'],['Patreon','https://www.patreon.com/{h}'],['Linktree','https://linktr.ee/{h}']];
+function accountsPanel(P){const eng=ENGINES[S.settings.engine]||ENGINES.google;const SL=q=>eng.u+E(q);
+  P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">My Accounts</div>
+   <p class="small muted">Find where <b>your own</b> handle and email show up — to secure, delete or report old or fake accounts. You tap each link and check; the app just lays out where to look.</p>
+   <label class="lb">Your username / handle</label><input class="in" id="ac-h" placeholder="yourname (no @)" autocomplete="off" spellcheck="false">
+   <label class="lb">Your email (optional)</label><input class="in" id="ac-e" placeholder="you@example.com" autocomplete="off" spellcheck="false">
+   <div class="row mt"><button class="btn pri" id="ac-go">BUILD CHECKLIST</button></div></div>
+   <div id="ac-out"></div>`;scrollP(P);
+  $('#ac-go',P).onclick=()=>{const h=$('#ac-h',P).value.trim().replace(/^@/,'');const em=$('#ac-e',P).value.trim();const o=$('#ac-out',P);if(!h&&!em){o.innerHTML='<p class="small muted">Enter your handle or email.</p>';return}
+    let html='';
+    if(h){html+=`<div class="h2">Your handle: @${esc(h)}</div><p class="tiny muted">Tap each to see if an account exists there — yours, forgotten, or someone impersonating you.</p>
+      <div class="chips">${ACCT_PLATFORMS.map(p=>`<span class="chip on" data-open="${esc(p[1].replace('{h}',encodeURIComponent(h)))}">${esc(p[0])}</span>`).join('')}</div>
+      <div class="row wrap mt"><button class="btn sm" data-open="${esc(SL(`"${h}" (site:instagram.com OR site:x.com OR site:facebook.com OR site:tiktok.com OR site:linkedin.com OR site:reddit.com OR site:youtube.com)`))}">Search handle on social</button><button class="btn sm" data-open="${esc(SL(`"${h}" -site:instagram.com -site:x.com`))}">Handle elsewhere</button></div>`;}
+    if(em){html+=`<div class="h2">Your email: ${esc(em)}</div>
+      <div class="row wrap"><button class="btn sm" data-open="https://haveibeenpwned.com/">Breaches (HIBP)</button><button class="btn sm" data-open="https://monitor.mozilla.org/">Firefox Monitor</button><button class="btn sm" data-open="${esc(SL(`"${em}"`))}">Search your email</button><button class="btn sm" data-open="${esc(SL(`"${em}" (site:pastebin.com OR site:rentry.co OR site:justpaste.it)`))}">On paste sites</button></div>
+      <p class="tiny muted mt">To find which services your email is <i>registered</i> with, use each site's "forgot password" page — if it says an account exists, that's a sign-up you can review. The app can't ping sites for this (they block it), and doing it in bulk is the kind of enumeration I keep out.</p>`;}
+    o.innerHTML=html+`<div class="h2">After you find them</div><div class="small" style="color:#d8c8c8;line-height:1.6">▸ Log in and tighten privacy, or delete old accounts you don't use<br>▸ Report impersonators to the platform<br>▸ Change the password anywhere you reused one — check reuse in Tools → Hash / your password manager<br>▸ Turn on app-based 2FA</div>
+      <div class="mt"><button class="btn sm" id="ac-save">Save handle to case</button></div>`;
+    o.addEventListener('click',ev=>{const b=ev.target.closest('[data-open]');if(b){ev.preventDefault();openURL(b.dataset.open)}});
+    $('#ac-save',o)&&($('#ac-save',o).onclick=()=>{if(h)addEntity('finding','@'+h,{source:'my-accounts',tags:['handle','self']});if(em)addEntity('email',em,{source:'my-accounts',tags:['self']});const c=cur();delete c.view._laid;toast('Saved to case')})}}
 function vToolkit(host){host.innerHTML=`<div class="h1">Toolkit</div><div id="m-panel"></div>`;resourcesPanel($('#m-panel',host))}
 function caseMenu(){const c=cur();modal({title:'Case & settings',body:`<p class="small">Active: <b class="wht">${esc(c?c.name:'none')}</b></p>
    <div class="chips mt"><span class="chip on" data-cm="rename">Rename</span><span class="chip on" data-cm="cases">Switch / new case</span><span class="chip on" data-cm="backup">Backup / restore</span><span class="chip on" data-cm="settings">Settings</span></div>`,
