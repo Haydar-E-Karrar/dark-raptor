@@ -1353,7 +1353,8 @@ const TOOLKIT=[
     ['HIBP Passwords','Check a password (also in Recon)','https://haveibeenpwned.com/Passwords'],
     ['Firefox Monitor','Ongoing breach alerts for your email','https://monitor.mozilla.org/'],
     ['Have I Been Ransomed','Your email/domain in ransomware leaks','https://haveibeenransom.com/'],
-    ['Google: Results about you','Find & request removal from Google','https://myactivity.google.com/results-about-you']]],
+    ['Google: Results about you','Find & request removal from Google','https://myactivity.google.com/results-about-you'],
+    ['Patriot Protect','Data-removal / identity protection (verify before relying on it)','https://patriot-protect.com/']]],
   ['Device & browser privacy','See what your own device leaks',[
     ['What is my IP','Your public IP and what it shows','https://whatismyipaddress.com/'],
     ['BrowserLeaks','Everything your browser exposes','https://browserleaks.com/'],
@@ -1378,12 +1379,50 @@ const TOOLKIT=[
   ['Media verification','Confirm a photo or video',[
     ['FotoForensics','ELA and metadata on an image','https://fotoforensics.com/'],
     ['Forensically','Clone, noise and level analysis','https://29a.ch/photo-forensics/'],
+    ["Jeffrey's EXIF Viewer",'Full EXIF/GPS of an image by URL or upload','http://exif.regex.info/exif.cgi'],
     ['WeVerify / InVID','Video keyframe & reverse search','https://weverify.eu/tools/'],
+    ['Google Lens','Reverse image search','https://lens.google.com/'],
+    ['Yandex Images','Reverse image (strong on faces/places)','https://yandex.com/images/'],
     ['TinEye','Reverse image search (also in Forensics)','https://tineye.com/']]],
+  ['Maps & satellite','Find and study places',[
+    ['Google Earth','3D globe & historical imagery','https://earth.google.com/web/'],
+    ['Google Maps','Maps, satellite, Street View','https://maps.google.com/'],
+    ['Bing Maps','Maps with birds-eye imagery','https://www.bing.com/maps'],
+    ['Yandex Maps','Maps & panoramas','https://yandex.com/maps'],
+    ['OpenStreetMap','Open map data','https://www.openstreetmap.org/'],
+    ['Sentinel EO Browser','Free recent satellite imagery','https://apps.sentinel-hub.com/eo-browser/'],
+    ['NASA Worldview','Daily global satellite layers','https://worldview.earthdata.nasa.gov/'],
+    ['Zoom Earth','Live satellite & weather','https://zoom.earth/'],
+    ['Mapillary','Crowd street-level photos','https://www.mapillary.com/app/'],
+    ['KartaView','Street-level imagery','https://kartaview.org/'],
+    ['Overpass Turbo','Query OSM features','https://overpass-turbo.eu/'],
+    ['Wikimapia','Crowd place labels','https://wikimapia.org/'],
+    ['what3words','3-word location codes','https://what3words.com/']]],
+  ['Transport tracking','Public aircraft & ships',[
+    ['Flightradar24','Live flight tracking','https://www.flightradar24.com/'],
+    ['ADS-B Exchange','Unfiltered flight tracking','https://globe.adsbexchange.com/'],
+    ['MarineTraffic','Live ship positions','https://www.marinetraffic.com/'],
+    ['VesselFinder','Vessel tracking','https://www.vesselfinder.com/']]],
+  ['Archives & deleted pages','Recover what was removed',[
+    ['Wayback Machine','Internet Archive history (also in Recon)','https://web.archive.org/'],
+    ['archive.today','On-demand page snapshots','https://archive.ph/'],
+    ['Memento Time Travel','Find snapshots across archives','http://timetravel.mementoweb.org/'],
+    ['CachedView','Cached copies of a page','https://cachedview.nl/']]],
+  ['Geolocation & time','Corroborate when and where',[
+    ['SunCalc','Sun position by place & time (also Chronolocation)','https://www.suncalc.org/'],
+    ['Time and Date','Time zones, sun & moon times','https://www.timeanddate.com/'],
+    ['Weather history','Past weather to match a scene','https://www.timeanddate.com/weather/']]],
+  ['Pakistan & personal','Official services and personal utilities',[
+    ['Punjab MTMIS','Verify YOUR vehicle registration (official)','https://mtmis.excise.punjab.gov.pk/'],
+    ['ePay Punjab','Vehicle token tax & verification (official)','https://epay.punjab.gov.pk/'],
+    ['Status Saver (app)','Save statuses you can already view','https://play.google.com/store/search?q=whatsapp%20status%20saver&c=apps'],
+    ['WAMR (app)','Recover messages deleted from your chats','https://play.google.com/store/apps/details?id=com.drilens.wamr']]],
   ['Learning & reference','Sharpen the tradecraft',[
     ['MITRE ATT&CK','Adversary technique catalogue','https://attack.mitre.org/'],
     ['OWASP','Web security knowledge base','https://owasp.org/'],
-    ['Pentester','Security testing resources','https://pentester.com/']]]];
+    ['Pentester','Security testing resources','https://pentester.com/'],
+    ['Bellingcat Toolkit','The full investigator toolkit','https://bellingcat.gitbook.io/toolkit'],
+    ['IntelTechniques','Michael Bazzell tools & books','https://inteltechniques.com/tools/']]]];
 function resourcesPanel(P){P.innerHTML=`<div class="card hot mt"><div class="h2" style="margin-top:0">Toolkit</div>
    <p class="small muted">Vetted, publicly available tools for auditing <b>your own</b> exposure, infrastructure you're authorised to test, and files or media. Each opens in your browser.</p>
    ${TOOLKIT.map(cat=>`<details class="mt" open><summary>${esc(cat[0])} <span class="tiny muted">— ${esc(cat[1])}</span></summary>
